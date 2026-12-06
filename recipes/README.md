@@ -8,24 +8,14 @@ The released recipes use Python 3.10, PyTorch and torchaudio 2.8.0. Use the [PyT
 
 ### Encoder training
 
-Install Fairseq and its extensions from the repository root. Fairseq's Hydra/OmegaConf versions require pip 24.0. The source training environment used timm 1.0.20, librosa 0.10.2.post1 and NumPy 1.26.4.
-
-~~~bash
-python -m venv .venv-encoder
-source .venv-encoder/bin/activate
-python -m pip install pip==24.0
-# Install PyTorch 2.8.0 and the matching torchaudio and torchvision wheels.
-python -m pip install hydra-core==1.0.7 omegaconf==2.0.6 timm==1.0.20 \
-  librosa==0.10.2.post1 numpy==1.26.4 scikit-learn PyYAML tensorboard
-python -m pip install -e .
-~~~
+Follow the [encoder installation steps](../README.md#installation) from the repository root.
 
 ### Caption training and evaluation
 
 The Caption environment uses Hydra 1.3.2 and OmegaConf 2.3.0, so install the vendored Fairseq code without its older dependency pins.
 
 ~~~bash
-python -m venv .venv-caption
+python3.10 -m venv .venv-caption
 source .venv-caption/bin/activate
 # Install PyTorch 2.8.0 and the matching torchaudio and torchvision wheels.
 python -m pip install -r recipes/requirements-caption.txt
@@ -47,9 +37,45 @@ For AudioSet encoder pretraining, use a Fairseq `train.tsv` with the local audio
 
 For classification, prepare the `train` and `eval` TSV manifests, corresponding label files, and `label_descriptors.csv` for each task. AS-2M uses a weighted training sampler and requires `--weights-file`. Run ESC-50 separately for each of the five folds. The seed can be set with `--seed`.
 
+### CLAP teacher features
+
+Install LAION-CLAP in a separate environment using the [pinned checkout and checkpoint-loading patch](#caption-training-and-evaluation). Download [`music_audioset_epoch_15_esc_90.14.pt`](https://huggingface.co/lukewys/laion_clap/resolve/main/music_audioset_epoch_15_esc_90.14.pt) to `$CAT_DATA/models/laion-clap/`. The non-fusion HTSAT-base configuration produces one 512-dimensional embedding per clip.
+
+~~~bash
+PYTHONPATH="$AAC_LAION_CLAP_SRC${PYTHONPATH:+:$PYTHONPATH}" python - <<'PYTHON'
+from itertools import islice
+from pathlib import Path
+import os
+
+import laion_clap
+import numpy as np
+import torch
+
+data = Path(os.environ["CAT_DATA"])
+manifest = data / "manifests/as2m-pretrain/train.tsv"
+output = data / "features/clap"
+output.mkdir(parents=True, exist_ok=True)
+
+model = laion_clap.CLAP_Module(enable_fusion=False, amodel="HTSAT-base")
+model.load_ckpt(str(data / "models/laion-clap/music_audioset_epoch_15_esc_90.14.pt"))
+model.eval()
+with manifest.open() as rows, torch.inference_mode():
+    root = Path(rows.readline().strip())
+    for batch in iter(lambda: list(islice(rows, 32)), []):
+        paths = [root / row.split("\t", 1)[0] for row in batch]
+        embeddings = model.get_audio_embedding_from_filelist([str(path) for path in paths])
+        for path, embedding in zip(paths, embeddings):
+            np.save(output / f"{path.stem}.npy", embedding)
+PYTHON
+~~~
+
 ### Caption manifests
 
-Caption pretraining uses Clotho development with paraphrases, AudioCaps training, MACS training and a WavCaps subset. Prepare a JSONL file with `source` (absolute audio filename), `key`, `target` (caption), `prompt` (`<AAC>`), and `target_len` and `source_len` if your batching setup uses lengths. Keep the manifest order to reproduce a run. Audio paths should be checked before training because the original pipeline substitutes silence on decode failure.
+Caption pretraining uses Clotho development with paraphrases, AudioCaps training, MACS training and a WavCaps subset. Prepare a JSONL file with `source` (absolute audio filename), `key`, `target` (caption), `prompt` (`<AAC>`), and `target_len` and `source_len` if your batching setup uses lengths. Keep the manifest order to reproduce a run. Check that every source file decodes before training because the original pipeline substitutes silence on decode failure.
+
+~~~json
+{"key":"audio_001_1","source":"/data/clotho/development/audio_001.wav","target":"Birds chirp over steady wind.","prompt":"<AAC>"}
+~~~
 
 Clotho SFT uses development and validation JSONL files. Evaluation needs a one-row-per-audio JSONL for decoding and a five-reference JSONL with keys `<audio_key>_1` through `<audio_key>_5`. Use the same base keys across both files. The [SLAM-AAC data guide](https://github.com/X-LANCE/SLAM-LLM/tree/main/examples/slam_aac) describes the public datasets and paraphrased Clotho files.
 
@@ -80,7 +106,7 @@ python recipes/run_encoder.py finetune as2m --data /data/as2m/manifest \
 
 ## Caption evaluation
 
-The December rerun starts Clotho SFT from each model's last saved 94K Caption checkpoint and uses 10 epochs with validation every 500 batches. The trainer keeps the overall loss-selected adapter at `best-val.pt`, and emits `epoch-NN.json` manifests for per-epoch evaluation. The paper describes a 100K-update Caption pretraining budget. For that schedule on the official EAT recipe, supply `--max-updates 100000 --epochs 4` and the appropriate ordered pretraining manifest.
+The Clotho SFT recipe runs 10 epochs with validation every 500 batches. The trainer saves the adapter with the lowest validation loss as `best-val.pt` and writes an `epoch-NN.json` file when each epoch finishes. For pretraining with the paper's 100K-update schedule, see the [SLAM-AAC training commands](../README.md#pretrain-and-fine-tune).
 
 ~~~bash
 python recipes/run_caption.py eval cat12l \
@@ -100,7 +126,7 @@ Each evaluation decodes beams 2 through 8, applies CLAP-Refine, and scores the c
 ## EVAR linear probing
 
 Install [EVAR](https://github.com/nttcslab/eval-audio-repr) at
-`88ba7728896484b22e02187dedbb86fc61fc8177` and prepare its nine dataset splits. The runner loads the bundled CAT adapter into EVAR, caches frozen features, and evaluates the linear head across seeds 42–47. The v3 comparison uses the 12-layer pretraining checkpoint.
+`88ba7728896484b22e02187dedbb86fc61fc8177` and prepare its nine dataset splits. The runner loads the bundled CAT adapter into EVAR, caches frozen features, and evaluates the linear head across seeds 42–47. The paper uses the 12-layer encoder pretraining checkpoint.
 
 ~~~bash
 python recipes/run_evar.py --evar /path/to/eval-audio-repr \

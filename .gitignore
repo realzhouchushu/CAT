@@ -159,3 +159,9 @@ examples/cat/data_manifest/PRETRAIN_AS2M/test/train.json
 /examples/cat/evar/downloads
 /examples/cat/evar/work
 /evar/
+
+# Local CAT environments, datasets and experiment outputs
+/.venv-*/
+/data/
+/runs/
+/results/

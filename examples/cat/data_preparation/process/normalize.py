@@ -60,7 +60,7 @@ def get_audio_files(source_dir: str, logger: logging.Logger) -> List[Path]:
     audio_files = []
     for root, dirs, files in os.walk(source_path):
         for file in files:
-            audio_files.append(os.path.join(root, file))
+            audio_files.append(Path(root) / file)
     
     return audio_files
 
