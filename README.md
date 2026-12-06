@@ -226,13 +226,12 @@ The default suite uses ESC-50, UrbanSound8K, Speech Commands v2, VoxCeleb1, VoxF
 
 ## Model weights
 
-**Hugging Face release pending.** The model collection URL and checkpoint revisions will be added here.
+Download the CAT-11L and CAT-12L pretrained encoders from [Hugging Face](https://huggingface.co/zhouchushu/ConvolutionalAudioTransformer). Both are Fairseq checkpoints released under Apache 2.0. See the [model card](https://huggingface.co/zhouchushu/ConvolutionalAudioTransformer#extract-audio-features) for feature extraction and downstream fine-tuning.
 
-| Planned artifact | Format |
-|---|---|
-| CAT encoder pretraining weights for 11 and 12 layers | Fairseq checkpoint |
-| AudioSet encoder fine-tuning weights and ablation checkpoints | Fairseq checkpoint |
-| Caption pretraining and Clotho SFT adapters | Trainable linear projector and LoRA weights, with a separate encoder and Vicuna checkpoint |
+| Model | Checkpoint |
+| --- | --- |
+| CAT-11L | [cat-11l-pretrained.pt](https://huggingface.co/zhouchushu/ConvolutionalAudioTransformer/blob/main/cat-11l-pretrained.pt) |
+| CAT-12L | [cat-12l-pretrained.pt](https://huggingface.co/zhouchushu/ConvolutionalAudioTransformer/blob/main/cat-12l-pretrained.pt) |
 
 ## Acknowledgements
 
