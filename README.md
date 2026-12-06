@@ -1,97 +1,87 @@
-# CAT(WIP)
+# CAT
 
-Representation-Regularized Convolutional Audio Transformer for Audio Understanding
+**Convolutional Audio Transformer Pre-training with External Representation Regularization**
 
-## Requirements and Installation
+[Paper v3](paper/main_v3.pdf) · [Training recipes](recipes/README.md) · [Experiment logs](results/README.md) · [Model weights](#model-weights)
 
-Pip version 24.0 is required for the fairseq repository.
-```shell
-git clone git@github.com:realzhouchushu/CAT.git
+CAT combines a multi-resolution audio encoder with representation regularization from a frozen teacher. This repository includes encoder pretraining, downstream classification fine-tuning, and the SLAM-AAC captioning pipeline. The recipes cover the baseline, single-component ablations, both CAT depths, and the parameter sweeps used to study MR and RR.
+
+## Results from paper v3
+
+### Audio classification
+
+AudioSet columns report mAP (%). ESC-50 and Speech Commands v2 report accuracy (%). CAT results are the mean and half-width of the 95% t confidence interval across six fine-tuning runs.
+
+| Encoder | Parameters | AS-2M | AS-20K | ESC-50 | SPC-V2 |
+|---|---:|---:|---:|---:|---:|
+| CAT (11 layers) | 91M | 50.16 ± 0.07 | 47.69 ± 0.09 | 98.48 ± 0.09 | 98.36 ± 0.09 |
+| CAT (12 layers) | 98M | **50.35 ± 0.09** | **47.76 ± 0.09** | **98.58 ± 0.08** | 98.33 ± 0.07 |
+
+### Audio captioning on Clotho
+
+These are the audio-captioning results reported in v3. The evaluation uses frozen audio encoders, Vicuna with LoRA, and CLAP-Refine. All scores are scaled by 100.
+
+| Encoder | METEOR | CIDEr-D | SPICE | SPIDEr | SPIDEr-FL | FENSE |
+|---|---:|---:|---:|---:|---:|---:|
+| BEATs | 15.7 | 32.4 | 11.0 | 21.7 | 21.5 | 44.6 |
+| EAT | 19.2 | 51.6 | 14.6 | 33.1 | 33.0 | 53.4 |
+| Audio-MAE | 16.2 | 36.2 | 11.7 | 23.9 | 23.9 | 44.1 |
+| AST | 16.8 | 38.6 | 12.0 | 25.3 | 24.9 | 45.6 |
+| LAION-CLAP | 18.2 | 46.0 | 13.6 | 29.8 | 29.6 | 50.7 |
+| M2D-CLAP (2025) | 18.9 | 48.4 | 14.4 | 31.4 | 31.3 | 53.0 |
+| **CAT (12 layers)** | **19.8** | **51.8** | 14.6 | **33.2** | 33.0 | 53.4 |
+
+On the nine-task [EVAR](https://github.com/nttcslab/eval-audio-repr) linear probing benchmark, v3 reports an average accuracy of **73.5%** for 12-layer CAT and **71.3%** for the baseline. The complete benchmark and ablation tables are in [paper v3](paper/main_v3.pdf).
+
+## Quick start
+
+Clone the project and install the [encoder or caption environment](recipes/README.md#environment) for the stage you want to run. The commands below use local paths for the data and checkpoints.
+
+~~~bash
+git clone https://github.com/realzhouchushu/CAT.git
 cd CAT
-pip install --editable ./
-pip install -r EAT/requirements.txt
-```
 
-## Data Preparation
+# CAT encoder pretraining
+python recipes/run_encoder.py pretrain cat-12l \
+  --data /data/audioset/rr-clap-manifest --output runs/encoder/cat12
 
-### 1 .Download datasets
+# Supervised encoder fine-tuning
+python recipes/run_encoder.py finetune as2m \
+  --data /data/as2m/manifest --weights-file /data/as2m/weights.csv \
+  --checkpoint runs/encoder/cat12/checkpoint_last.pt \
+  --output runs/encoder/cat12-as2m
 
-**Audioset**: The main dataset employed in our experimental evaluations is [AudioSet](https://research.google.com/audioset/), which is publicly accessible on [Hugging Face](https://huggingface.co/datasets/confit/audioset-qiuqiangkong) at present. This [script](examples/cat/data_preparation/audioset_download.sh) audioset_download.sh may be helpful.
+# Caption pretraining and Clotho SFT
+python recipes/run_caption.py pretrain cat12l \
+  --llm lmsys/vicuna-7b-v1.5 --encoder runs/encoder/cat12-as2m/checkpoint_best.pt \
+  --train /data/aac/pretrain.jsonl --validation /data/clotho/validation.jsonl \
+  --output runs/caption/cat12-pretrain
 
-**Speech command v2**: SPC-v2 is available on [Kaggle](https://www.kaggle.com/datasets/sylkaladin/speech-commands-v2).
+python recipes/run_caption.py sft cat12l \
+  --llm lmsys/vicuna-7b-v1.5 --encoder runs/encoder/cat12-as2m/checkpoint_best.pt \
+  --checkpoint runs/caption/cat12-pretrain/aac_epoch_3_step_30764/model.pt \
+  --train /data/clotho/development.jsonl --validation /data/clotho/validation.jsonl \
+  --output runs/caption/cat12-sft
+~~~
 
-**ESC-50**: ESC-50 is publicly accessible with this [link](https://github.com/karoldvl/ESC-50/archive/master.zip)
+The example 94K checkpoint path assumes 31,618 batches per epoch. Select the emitted checkpoint for your manifest. Use the [evaluation recipe](recipes/README.md#caption-evaluation) for beam search, CLAP-Refine, the six Clotho metrics, and per-epoch evaluation.
 
+## Ablations and logs
 
-### 2. Normalize your data
-You should first resample the WAV files to the corresponding sample rates: **16 kHz** for AudioSet and Speech Commands v2, and **22 kHz** for ESC-50. Resampling the data online during training is time-consuming.
+- [Encoder recipes](recipes/encoder.yaml) cover baseline, RR only, MR only, 11- and 12-layer CAT, resolution sets, teacher encoders, RR alignment layers, weights, objectives, and mean-pooling and concatenation controls.
+- [Caption recipes](recipes/caption.yaml) cover 11 encoders across pretraining, SFT, and evaluation. They include official EAT, local baseline, RR, MR, both CAT models, AST, Audio-MAE, LAION-CLAP, BEATs and M2D-CLAP.
+- [Experiment logs](results/README.md) include the 110 evaluated Clotho checkpoints from the December 2026 rerun, per-validation SFT measurements, Caption pretraining logs, and numeric Fairseq logs. The validation-selected checkpoint summaries are available separately from the per-epoch results.
 
-The [script](examples/cat/data_preparation/process/run_normalize.sh) can be used with slight modifications.
+## Model weights
 
-### 3. Prepare your own data manifest
+**Hugging Face release pending.** The model collection URL and checkpoint revisions will be added here.
 
-**Pre-training manifest:**
-For pre-training without representation regularization, a raw .tsv file is sufficient, as demonstrated in this [folder](examples/cat/data_manifest/PRETRAIN_AS2M).
-
-[Optional]:
-
-During the pre-training stage, if you wish to enable the representation regularization, you should first extract the corresponding features for each pre-trained audio clip and store these features in a .npy file.
-
-For AST, you can use this [script](examples/cat/rr_feature_preparation/ast/src/feature_extractor.py).
-For Audio-MAE, you can use this [script](examples/cat/rr_feature_preparation/AudioMAE/feature_extractor.py).
-For dasheng, you can use this [script](examples/cat/rr_feature_preparation/feat_extract_dasheng.py).
-For beats, you can use this [script](examples/cat/rr_feature_preparation/feat_extract_beats.py).
-The AST, Audio-MAE, dasheng, and beats models can be downloaded from their respective official repositories.
-
-After extracting the target representations for alignment, you can use this [script](examples/cat/data_preparation/process/get_tsv_w_features.py) to prepare your final JSON file. A [demo folder](examples/cat/data_manifest/PRETRAIN_AS2M_w_CLAP) is provided for reference.
-
-**SFT manifest:**
-For supervised fine-tuning (SFT) on different datasets, you may need different setting folders, such as those for fine-tuning on [AS2M](examples/cat/data_manifest/SFT_AS2M), [AS20k](examples/cat/data_manifest/SFT_AS20k), [ESC-50](examples/cat/data_manifest/SFT_ESC_50), and [SPC-v2](examples/cat/data_manifest/SFT_SPC_2). These manifests can be used directly by only changing the first line to your own normalized data directory path.
-
-In most cases, you can simply replace the first line of all .tsv files with the path to your own local data directory.
-
-## Pretrain 
-1. Modify the shell scripts to match your experimental configurations:
-   - Select the appropriate `train_mode` and `config_option`;
-   - Specify the number of GPUs to be used;
-   - Set the directory where experiment results will be saved.
-
-2. Update the `task_data` parameter to point to the path of your custom data configuration folder like [examples/cat/data_manifest/PRETRAIN_AS2M/CLAP](examples/cat/data_manifest/PRETRAIN_AS2M/CLAP).
-
-3. Execute the following scripts to start the experiment.
-
-```shell
-bash examples/cat/scripts/cat/pretraining_AS2M.sh
-```
-
-## SFT
-
-AS-20k SFT
-```
-bash examples/cat/scripts/cat/finetuning_AS20K.sh
-```
-
-AS-2M SFT
-```
-bash examples/cat/scripts/cat/finetuning_AS2M.sh
-```
-
-ESC-50 SFT
-```
-bash examples/cat/scripts/cat/finetuning_ESC50.sh
-```
-
-SPC-v2 SFT
-```
-bash examples/cat/scripts/cat/finetuning_SPCv2.sh
-```
-
-
+| Planned artifact | Format |
+|---|---|
+| CAT encoder pretraining weights for 11 and 12 layers | Fairseq checkpoint |
+| AudioSet encoder fine-tuning weights and ablation checkpoints | Fairseq checkpoint |
+| Caption pretraining and Clotho SFT adapters | Trainable linear projector and LoRA weights, with a separate encoder and Vicuna checkpoint |
 
 ## Acknowledgements
 
-The core architecture is adapted from [fairseq](https://github.com/facebookresearch/fairseq).
-
-For the implementation of CAT, [EAT](https://github.com/cwx-worst-one/EAT) provided invaluable references for our work. Official repositories of [AST](https://github.com/YuanGongND/ast), [Audio-MAE](https://github.com/facebookresearch/AudioMAE), [beats](https://github.com/microsoft/unilm/tree/master/beats), [dasheng](https://github.com/RicherMans/Dasheng) and [CLAP](https://github.com/LAION-AI/CLAP) are all integrated into this repository for feature extraction.
-
-The code for audio captioning is adapted from [SLAM-LLM](https://github.com/X-LANCE/SLAM-LLM), and we utilize [aac-metrics](https://github.com/Labbeti/aac-metrics) to evaluate the quality of generated captions.
+CAT is built on [fairseq](https://github.com/facebookresearch/fairseq) and [EAT](https://github.com/cwx-worst-one/EAT). The caption pipeline is adapted from [SLAM-LLM](https://github.com/X-LANCE/SLAM-LLM) and uses [aac-metrics](https://github.com/Labbeti/aac-metrics). The frozen representation benchmark follows [EVAR](https://github.com/nttcslab/eval-audio-repr). See the retained license files for each component.

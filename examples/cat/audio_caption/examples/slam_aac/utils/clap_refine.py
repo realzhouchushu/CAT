@@ -73,20 +73,15 @@ class audio_dataset(Dataset):
     
 def read_captions(decode_log):
     audio_ids, captions = [], []
-    with open(decode_log, 'r') as f: 
-        for idx, line in enumerate(f): 
-            line = line.strip() 
-            line_strip = [i for i in line.split('\t') if i]
-            if len(line_strip) == 2: 
-                audio_id, caption = line_strip
-            else: 
-                audio_id, caption = line_strip, ''
-                print("No caption detected")
-                
+    with open(decode_log, 'r') as source:
+        for line_number, line in enumerate(source, start=1):
+            audio_id, _, caption = line.rstrip("\r\n").partition("\t")
+            if not audio_id:
+                raise ValueError(f"Missing audio ID in {decode_log}:{line_number}")
             audio_ids.append(audio_id)
-            captions.append(caption)
-            
+            captions.append(caption.rstrip())
     return audio_ids, captions
+
 
 def encode_text(dl): 
     embeds, caps = [], []

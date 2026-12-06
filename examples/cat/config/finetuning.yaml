@@ -17,14 +17,14 @@ checkpoint:
 
 task:
   _name: mae_image_classification
-  data: /hpc_stor03/sjtu_home/wenxi.chen/mydata/audio/unbalanced_finetune
+  data: ???
   downsr_16hz: true
   audio_mae: true
   target_length: 1024
   roll_aug: false
   noise: false
   h5_format: false
-  weights_file: /hpc_stor03/sjtu_home/wenxi.chen/mydata/audio/unbalanced_finetune/weight_train_all.csv
+  weights_file: null
   num_samples: 200000
   load_clap_emb: false
   
@@ -78,7 +78,7 @@ model:
   _name: mae_image_classification
   mixup: 0.7
   mixup_prob: 0.9
-  model_path: /hpc_stor03/sjtu_home/wenxi.chen/model_ckpt/EAT/checkpoint10.pt
+  model_path: ???
   audio_mae: true
   num_classes: 527
   specaug: true

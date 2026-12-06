@@ -141,7 +141,11 @@ class slam_model_aac(slam_model):
                 encoder_outs = self.encoder.extract_variable_length_features(audio_mel.permute(0, 2, 1)) # bs*seq*dim
             if self.model_config.encoder_name == "beats":
                 # print(audio_mel.shape)
-                encoder_outs, audio_mel_post_mask = self.encoder.extract_features(audio_mel.squeeze(dim=1), padding_mask = audio_mel_mask, feature_only = True) # bs*seq*dim
+                # BEATs uses padding_mask with True = padding, while audio_mel_mask
+                # from the collator is 1 = real frame; invert it or every row is
+                # fully masked and softmax(-inf) makes the encoder output NaN.
+                beats_padding_mask = None if audio_mel_mask is None else (audio_mel_mask == 0)
+                encoder_outs, audio_mel_post_mask = self.encoder.extract_features(audio_mel.squeeze(dim=1), padding_mask = beats_padding_mask, feature_only = True) # bs*seq*dim
                 # print(encoder_outs.shape)
             if self.model_config.encoder_name == "eat":
                 encoder_outs = self.encoder.model.extract_features(audio_mel, padding_mask = None, mask=False, remove_extra_tokens = False)['x']
@@ -167,7 +171,11 @@ class slam_model_aac(slam_model):
                 encoder_outs = encoder_outs.transpose(0, 1)
                 audio_mel_post_mask = (~audio_mel_post_mask).float()
             if self.model_config.encoder_name == 'musicfm':
-                encoder_outs = self.encoder.extract_features(audio, padding_mask = None) # MusicFM doesn't support padding mask 
+                encoder_outs = self.encoder.extract_features(audio, padding_mask = None) # MusicFM doesn't support padding mask
+            if self.model_config.encoder_name == "laion_clap":
+                encoder_outs = self.encoder.extract_features(audio) # raw 16k waveform input
+            if self.model_config.encoder_name == "m2d":
+                encoder_outs = self.encoder.extract_features(audio) # raw 16k waveform input
             if self.encoder is None:
                 encoder_outs = audio_mel if audio_mel is not None else audio
 
@@ -318,7 +326,9 @@ class slam_model_aac(slam_model):
             audio_mel_mask = audio_mel_mask.to(device)
             
             if self.model_config.encoder_name == "beats":
-                encoder_outs, audio_mel_post_mask = self.encoder.extract_features(audio_mel, padding_mask = audio_mel_mask, feature_only = True)
+                # True = padding for BEATs; audio_mel_mask here is all ones (1 = real).
+                beats_padding_mask = None if audio_mel_mask is None else (audio_mel_mask == 0)
+                encoder_outs, audio_mel_post_mask = self.encoder.extract_features(audio_mel, padding_mask = beats_padding_mask, feature_only = True)
             if self.model_config.encoder_name == "eat":
                 encoder_outs = self.encoder.model.extract_features(audio_mel.unsqueeze(dim=1), padding_mask = None, mask=False, remove_extra_tokens = False)['x']
             

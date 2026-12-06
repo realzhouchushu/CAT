@@ -161,6 +161,7 @@ class Mixup:
     def _mix_elem(self, x):
         batch_size = len(x)
         lam_batch, use_cutmix = self._params_per_elem(batch_size)
+        self._used_cutmix = bool(use_cutmix.any())
         x_orig = x.clone()  # need to keep an unmodified original for mixing source
         for i in range(batch_size):
             j = batch_size - i - 1
@@ -178,6 +179,7 @@ class Mixup:
     def _mix_pair(self, x):
         batch_size = len(x)
         lam_batch, use_cutmix = self._params_per_elem(batch_size // 2)
+        self._used_cutmix = bool(use_cutmix.any())
         x_orig = x.clone()  # need to keep an unmodified original for mixing source
         for i in range(batch_size // 2):
             j = batch_size - i - 1
@@ -199,6 +201,7 @@ class Mixup:
         lam, use_cutmix = self._params_per_batch()
         if lam == 1.:
             return 1.
+        self._used_cutmix = bool(use_cutmix)
         if use_cutmix:
             (yl, yh, xl, xh), lam = cutmix_bbox_and_lam(
                 x.shape, lam, ratio_minmax=self.cutmix_minmax, correct_lam=self.correct_lam)
@@ -210,11 +213,32 @@ class Mixup:
 
     def __call__(self, x, target):
         assert len(x) % 2 == 0, 'Batch size should be even when using this'
+        self._used_cutmix = False
         if self.mode == 'elem':
             lam = self._mix_elem(x)
         elif self.mode == 'pair':
             lam = self._mix_pair(x)
         else:
             lam = self._mix_batch(x)
+        self.lam = lam
         target = mixup_target(target, self.num_classes, lam, self.label_smoothing)
         return x, target
+
+    def mix_aux(self, aux):
+        """Mix an auxiliary per-sample tensor (B, D) the same way the last
+        __call__ mixed x, so a multi-input readout (e.g. frozen CLAP embedding
+        concatenated with CAT features) sees a feature vector that matches the
+        mixed spectrogram/label pair. Exact for the whole-sample mixing used by
+        'batch' mode and for the symmetric flip pairing of 'elem'/'pair'.
+        cutmix pastes image regions and has no meaningful analogue for a plain
+        feature vector, so those batches are left unmixed.
+        """
+        if getattr(self, '_used_cutmix', False):
+            return aux
+        lam = getattr(self, 'lam', 1.)
+        if not torch.is_tensor(lam):
+            if lam == 1.:
+                return aux
+            return aux * lam + aux.flip(0) * (1. - lam)
+        lam = lam.to(aux.dtype)
+        return aux * lam + aux.flip(0) * (1. - lam)

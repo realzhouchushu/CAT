@@ -16,6 +16,30 @@ from slam_llm.models.BEATs.BEATs import BEATs
 from slam_llm.models.EAT.EAT import EAT_preprocess
 
 
+def load_audio_capped(audio_path, max_audio_sec=0.0):
+    """torchaudio.load, but decode only the first max_audio_sec seconds of
+    over-long files.
+
+    The flat pretrain set points WavCaps rows at the surviving pretrain/*.wav
+    copies, and those include whole source recordings (up to ~12 h). Decoding
+    them whole costs GBs of RAM per sample and stalls the worker; models that
+    feed raw waveforms or un-truncated fbank (laion_clap / m2d / beats) also
+    blow up on them. Only files whose header says they exceed the cap take the
+    partial-read path; everything else goes through torchaudio.load unchanged.
+    """
+    if max_audio_sec and max_audio_sec > 0:
+        try:
+            info = sf.info(audio_path)
+            cap_frames = int(max_audio_sec * info.samplerate)
+            if info.frames > cap_frames:
+                data, sample_rate = sf.read(
+                    audio_path, frames=cap_frames, dtype="float32", always_2d=True)
+                return torch.from_numpy(data.T.copy()), sample_rate
+        except Exception:
+            pass
+    return torchaudio.load(audio_path)
+
+
 class AudioDatasetJsonl(torch.utils.data.Dataset):
     
     def __init__(self,
@@ -79,8 +103,9 @@ class AudioDatasetJsonl(torch.utils.data.Dataset):
         key = data_dict.get("key", None)
         
         # audio_raw, sample_rate = torchaudio.load(audio_path)
+        max_audio_sec = float(self.dataset_config.get("max_audio_sec", 0) or 0)
         try:
-            audio_raw, sample_rate = torchaudio.load(audio_path)
+            audio_raw, sample_rate = load_audio_capped(audio_path, max_audio_sec)
             if audio_raw.shape[1] == 0:
                 raise ValueError("Empty audio file")
             resampler = Resample(orig_freq=sample_rate, new_freq=16000)
@@ -88,6 +113,11 @@ class AudioDatasetJsonl(torch.utils.data.Dataset):
 
         except (FileNotFoundError, ValueError, RuntimeError):
             audio_raw = torch.zeros(1, 16000)
+        audio_raw = torch.nan_to_num(audio_raw)
+        if max_audio_sec > 0:
+            max_samples = int(max_audio_sec * 16000)
+            if audio_raw.shape[1] > max_samples:
+                audio_raw = audio_raw[:, :max_samples]
         
         # assert sample_rate == 16e3, "Sample rate should be 16kHz, but got {} in file {}".format(sample_rate,audio_path)
         if self.model_name == "beats":
@@ -139,6 +169,8 @@ class AudioDatasetJsonl(torch.utils.data.Dataset):
                 audio_mel = m(fbank)
             elif p < 0:
                 audio_mel = fbank[0:1024, :]
+        elif self.model_name == "laion_clap" or self.model_name == "m2d":
+            audio_mel = None  # raw waveform input (preprocessed inside the encoder)
         else:
             pass
         
@@ -161,7 +193,11 @@ class AudioDatasetJsonl(torch.utils.data.Dataset):
         elif self.model_name == "audiomae":
             audio_length = audio_mel.shape[0] // 2 + 1 
         elif self.model_name == "ast":
-            audio_length = audio_mel.shape[0] // 2 + 1 
+            audio_length = audio_mel.shape[0] // 2 + 1
+        elif self.model_name == "laion_clap":
+            audio_length = 1024  # 1024 frame-level tokens per 10 s
+        elif self.model_name == "m2d":
+            audio_length = 62  # 62 frame-level tokens per 10 s
 
         audio_length = audio_length // self.dataset_config.encoder_projector_ds_rate # ad-hoc for 5x fc downsample
         # audio_length = calculate_output_length_1d(audio_length, 5, 5, 0) # ad-hoc for 5x cov1d downsample
@@ -177,7 +213,7 @@ class AudioDatasetJsonl(torch.utils.data.Dataset):
             return {
                 "input_ids": example_ids,
                 "attention_mask": example_mask,
-                "audio": audio_raw if self.input_type == "raw" else None,
+                "audio": audio_raw[0] if self.input_type == "raw" else None,
                 "audio_mel": audio_mel if self.input_type == "mel" else None,
                 "audio_length": audio_length,
                 "key": key,
@@ -204,6 +240,7 @@ class AudioDatasetJsonl(torch.utils.data.Dataset):
             "input_ids": example_ids,
             "labels": labels_ids,
             "attention_mask": example_mask,
+            'audio': audio_raw[0] if self.input_type == "raw" else None,
             'audio_mel': audio_mel,
             'audio_length': audio_length,
             "target": target,
@@ -233,12 +270,20 @@ class AudioDatasetJsonl(torch.utils.data.Dataset):
         attention_mask = torch.stack([self.pad(s['attention_mask'], input_ids_max_length, False)
                                       for s in samples])
     
-        audio_mel_max_length = max([s['audio_mel'].shape[0] for s in samples])
-        audio_mel = torch.stack([self.pad(s['audio_mel'], audio_mel_max_length, 0)
-                                  for s in samples])
-        audio_mel_mask = torch.zeros(len(samples), audio_mel_max_length)
-        for line, sample in enumerate(samples):
-            audio_mel_mask[line, :sample['audio_mel'].shape[0]] = 1
+        if self.input_type == "raw":
+            audio_max_length = max([s['audio'].shape[0] for s in samples])
+            audio = torch.stack([self.pad(s['audio'], audio_max_length, 0)
+                                      for s in samples])
+            audio_mel = None
+            audio_mel_mask = None
+        else:
+            audio = None
+            audio_mel_max_length = max([s['audio_mel'].shape[0] for s in samples])
+            audio_mel = torch.stack([self.pad(s['audio_mel'], audio_mel_max_length, 0)
+                                      for s in samples])
+            audio_mel_mask = torch.zeros(len(samples), audio_mel_max_length)
+            for line, sample in enumerate(samples):
+                audio_mel_mask[line, :sample['audio_mel'].shape[0]] = 1
         modality_mask = torch.zeros_like(attention_mask)
         for line, sample in enumerate(samples):
             modality_mask[line, :sample['audio_length']] = 1
@@ -250,18 +295,20 @@ class AudioDatasetJsonl(torch.utils.data.Dataset):
             return {
                 "input_ids": input_ids,
                 "attention_mask": attention_mask,
+                "audio": audio if self.input_type == "raw" else None,
                 "audio_mel": audio_mel if self.input_type == "mel" else None,
                 "modality_mask": modality_mask,
                 "keys": keys,
                 "targets": targets
             }
-            
+
         labels = torch.stack([self.pad(s['labels'], input_ids_max_length, self.IGNORE_INDEX)
-                              for s in samples])     
+                              for s in samples])
         return {
             'input_ids': input_ids,
             'labels': labels,
             'attention_mask': attention_mask,
+            'audio': audio,
             'audio_mel': audio_mel,
             'audio_mel_mask': audio_mel_mask,
             'modality_mask': modality_mask

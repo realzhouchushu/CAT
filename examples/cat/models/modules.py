@@ -3,6 +3,8 @@
 # This source code is licensed under the MIT license found in the
 # LICENSE file in the root directory of this source tree.
 
+import os
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -366,6 +368,28 @@ class AltAttention(nn.Module):
         )  # make torchscript happy (cannot use tensor as tuple)
 
         dtype = q.dtype
+
+        # Memory-efficient attention for long token sequences (e.g. r=4 -> 8192
+        # tokens).  Materialising B x H x N x N weights in fp16 plus an fp32
+        # softmax copy needs ~58 GB for 12 sequences of 8192 tokens, which OOMs
+        # an 80 GB card.  Opt-in only, so existing runs are unaffected.
+        if (
+            os.environ.get("EAT_USE_SDPA", "0") == "1"
+            and not self.cosine_attention
+            and alibi_bias is None
+            and not (padding_mask is not None and padding_mask.any())
+        ):
+            x = F.scaled_dot_product_attention(
+                q,
+                k,
+                v,
+                dropout_p=self.attn_drop.p if self.training else 0.0,
+                scale=self.scale,
+            )
+            x = x.transpose(1, 2).reshape(B, N, C)
+            x = self.proj(x)
+            x = self.proj_drop(x)
+            return x
 
         if self.cosine_attention:
             # cosine attention

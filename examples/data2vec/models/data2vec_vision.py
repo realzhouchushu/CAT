@@ -192,7 +192,7 @@ class Data2VecVisionModel(BaseFairseqModel):
     def make_mask(self, bsz, num_masks, min_masks, max_masks):
         height, width = self.window_size
 
-        masks = np.zeros(shape=(bsz, height, width), dtype=np.int)
+        masks = np.zeros(shape=(bsz, height, width), dtype=np.int64)
 
         for i in range(bsz):
             mask = masks[i]

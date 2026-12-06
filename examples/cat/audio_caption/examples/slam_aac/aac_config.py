@@ -113,6 +113,9 @@ class DataConfig:
     fixed_length: bool = False
     prompt: str = "Describe the audio you hear."
     random_crop: bool = False
+    # cap on decoded audio duration (seconds); 0 = no cap. Over-long files are
+    # partially decoded with soundfile, then head-truncated after resampling.
+    max_audio_sec: float = 0.0
     encoder_projector_ds_rate: int = 5
     input_type: str = field(default="raw", metadata={
                                 "help":"Use raw when input is wav, mel when for whisper"

@@ -1,0 +1,875 @@
+pretrain:
+  common:
+    task.load_source_file: true
+    task.load_mel_file: false
+    model.clone_batch: 4
+  variants:
+    baseline:
+      teacher: none
+      source: legacy pretraining_AS2M.sh default 0
+      overrides:
+        dataset.batch_size: 96
+        task.load_clap_emb: false
+        model.proj_type: null
+        model.clap_loss: 0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.add_conv: false
+        model.depth: 12
+        model.average_top_k_layers: 12
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 0
+        model.modalities.image.patch_size: 16
+        model.modalities.image.mask_prob: 0.8
+        optimization.max_update: 400000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: -1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+    rr:
+      teacher: clap
+      source: legacy pretraining_AS2M.sh clap 0
+      overrides:
+        dataset.batch_size: 96
+        task.load_clap_emb: true
+        model.proj_type: 2
+        model.clap_loss: 1.0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.add_conv: false
+        model.depth: 12
+        model.average_top_k_layers: 12
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 0
+        model.modalities.image.patch_size: 16
+        model.modalities.image.mask_prob: 0.8
+        optimization.max_update: 400000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: -1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+    mr-11l:
+      teacher: none
+      source: legacy pretraining_AS2M.sh conv 0
+      overrides:
+        dataset.batch_size: 96
+        task.load_clap_emb: false
+        model.proj_type: null
+        model.clap_loss: 0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.add_conv: true
+        model.depth: 11
+        model.average_top_k_layers: 11
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 0
+        model.modalities.image.patch_size: 16
+        model.modalities.image.mask_prob: 0.8
+        optimization.max_update: 400000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: -1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+    cat-11l:
+      teacher: clap
+      source: legacy pretraining_AS2M.sh conv_clap 0
+      overrides:
+        dataset.batch_size: 96
+        task.load_clap_emb: true
+        model.proj_type: 2
+        model.clap_loss: 1.0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.add_conv: true
+        model.depth: 11
+        model.average_top_k_layers: 11
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 0
+        model.modalities.image.patch_size: 16
+        model.modalities.image.mask_prob: 0.8
+        optimization.max_update: 400000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: -1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+    cat-11l-no-bottleneck:
+      teacher: clap
+      source: legacy pretraining_AS2M.sh conv_clap 1
+      overrides:
+        dataset.batch_size: 96
+        task.load_clap_emb: true
+        model.proj_type: 2
+        model.clap_loss: 1.0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.add_conv: true
+        model.depth: 11
+        model.average_top_k_layers: 11
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 0
+        model.modalities.image.patch_size: 16
+        model.modalities.image.mask_prob: 0.85
+        optimization.max_update: 800000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: -1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+    mr-r16:
+      teacher: none
+      source: legacy pretraining_AS2M.sh conv 1
+      overrides:
+        dataset.batch_size: 96
+        task.load_clap_emb: false
+        model.proj_type: null
+        model.clap_loss: 0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.add_conv: true
+        model.depth: 12
+        model.average_top_k_layers: 12
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 1
+        model.modalities.image.patch_size: 16
+        model.modalities.image.mask_prob: 0.8
+        optimization.max_update: 400000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: 1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+    mr-r4-r8:
+      teacher: none
+      source: legacy pretraining_AS2M.sh conv 2
+      overrides:
+        dataset.batch_size: 24
+        task.load_clap_emb: false
+        model.proj_type: null
+        model.clap_loss: 0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.add_conv: true
+        model.depth: 12
+        model.average_top_k_layers: 12
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 2
+        model.modalities.image.patch_size: 8
+        model.modalities.image.mask_prob: 0.8
+        optimization.max_update: 400000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: 1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+    mr-r4-r16:
+      teacher: none
+      source: legacy pretraining_AS2M.sh conv 3
+      overrides:
+        dataset.batch_size: 96
+        task.load_clap_emb: false
+        model.proj_type: null
+        model.clap_loss: 0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.add_conv: true
+        model.depth: 12
+        model.average_top_k_layers: 12
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 3
+        model.modalities.image.patch_size: 16
+        model.modalities.image.mask_prob: 0.8
+        optimization.max_update: 400000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: 1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+    mr-r8-r16:
+      teacher: none
+      source: legacy pretraining_AS2M.sh conv 4
+      overrides:
+        dataset.batch_size: 96
+        task.load_clap_emb: false
+        model.proj_type: null
+        model.clap_loss: 0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.add_conv: true
+        model.depth: 12
+        model.average_top_k_layers: 12
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 4
+        model.modalities.image.patch_size: 16
+        model.modalities.image.mask_prob: 0.8
+        optimization.max_update: 400000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: 1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+    mr-r2-r4-r8-r16:
+      teacher: none
+      source: legacy pretraining_AS2M.sh conv 5
+      overrides:
+        dataset.batch_size: 24
+        task.load_clap_emb: false
+        model.proj_type: null
+        model.clap_loss: 0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.add_conv: true
+        model.depth: 12
+        model.average_top_k_layers: 12
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 5
+        model.modalities.image.patch_size: 16
+        model.modalities.image.mask_prob: 0.8
+        optimization.max_update: 400000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: 1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+    mr-r4-r8-r16-r32:
+      teacher: none
+      source: legacy pretraining_AS2M.sh conv 6
+      overrides:
+        dataset.batch_size: 96
+        task.load_clap_emb: false
+        model.proj_type: null
+        model.clap_loss: 0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.add_conv: true
+        model.depth: 12
+        model.average_top_k_layers: 12
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 6
+        model.modalities.image.patch_size: 32
+        model.modalities.image.mask_prob: 0.8
+        optimization.max_update: 400000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: 1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+    rr-ast:
+      teacher: ast
+      source: legacy pretraining_AS2M.sh ast 4
+      overrides:
+        dataset.batch_size: 96
+        task.load_clap_emb: true
+        model.proj_type: 4
+        model.clap_loss: 0.001
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.add_conv: false
+        model.depth: 12
+        model.average_top_k_layers: 12
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 0
+        model.modalities.image.patch_size: 16
+        model.modalities.image.mask_prob: 0.8
+        optimization.max_update: 400000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: 1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+    rr-audiomae:
+      teacher: audiomae
+      source: legacy pretraining_AS2M.sh audio_mae 0
+      overrides:
+        dataset.batch_size: 96
+        task.load_clap_emb: true
+        model.proj_type: 4
+        model.clap_loss: 1.0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.add_conv: false
+        model.depth: 12
+        model.average_top_k_layers: 12
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 0
+        model.modalities.image.patch_size: 16
+        model.modalities.image.mask_prob: 0.8
+        optimization.max_update: 400000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: 1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+    rr-ce:
+      teacher: clap
+      source: legacy pretraining_AS2M.sh clap 2
+      overrides:
+        dataset.batch_size: 48
+        task.load_clap_emb: true
+        model.proj_type: 2
+        model.clap_loss: 1.0
+        model.clap_loss_type: ce
+        model.clap_loss_layer: 0
+        model.add_conv: false
+        model.depth: 12
+        model.average_top_k_layers: 12
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 0
+        model.modalities.image.patch_size: 16
+        model.modalities.image.mask_prob: 0.8
+        optimization.max_update: 400000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: 1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+    rr-l1:
+      teacher: clap
+      source: legacy pretraining_AS2M.sh clap 3
+      overrides:
+        dataset.batch_size: 48
+        task.load_clap_emb: true
+        model.proj_type: 2
+        model.clap_loss: 1.0
+        model.clap_loss_type: l1
+        model.clap_loss_layer: 0
+        model.add_conv: false
+        model.depth: 12
+        model.average_top_k_layers: 12
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 0
+        model.modalities.image.patch_size: 16
+        model.modalities.image.mask_prob: 0.8
+        optimization.max_update: 400000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: 1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+    rr-cosine:
+      teacher: clap
+      source: legacy pretraining_AS2M.sh clap 4
+      overrides:
+        dataset.batch_size: 96
+        task.load_clap_emb: true
+        model.proj_type: 2
+        model.clap_loss: 1.0
+        model.clap_loss_type: cosine
+        model.clap_loss_layer: 0
+        model.add_conv: false
+        model.depth: 12
+        model.average_top_k_layers: 12
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 0
+        model.modalities.image.patch_size: 16
+        model.modalities.image.mask_prob: 0.8
+        optimization.max_update: 400000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: 1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+    rr-weight-5:
+      teacher: clap
+      source: legacy pretraining_AS2M.sh clap 8
+      overrides:
+        dataset.batch_size: 96
+        task.load_clap_emb: true
+        model.proj_type: 2
+        model.clap_loss: 5.0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.add_conv: false
+        model.depth: 12
+        model.average_top_k_layers: 12
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 0
+        model.modalities.image.patch_size: 16
+        model.modalities.image.mask_prob: 0.8
+        optimization.max_update: 400000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: -1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+    rr-weight-0.1:
+      teacher: clap
+      source: legacy pretraining_AS2M.sh clap 9
+      overrides:
+        dataset.batch_size: 96
+        task.load_clap_emb: true
+        model.proj_type: 2
+        model.clap_loss: 0.1
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.add_conv: false
+        model.depth: 12
+        model.average_top_k_layers: 12
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 0
+        model.modalities.image.patch_size: 16
+        model.modalities.image.mask_prob: 0.8
+        optimization.max_update: 400000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: -1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+    rr-d8:
+      teacher: clap
+      source: multirun_clap_d8_fullckpt
+      overrides:
+        checkpoint.reset_optimizer: false
+        checkpoint.reset_lr_scheduler: false
+        checkpoint.reset_dataloader: false
+        checkpoint.no_save_optimizer_state: false
+        checkpoint.no_last_checkpoints: false
+        checkpoint.keep_interval_updates: -1
+        checkpoint.save_interval_updates: 10000
+        distributed_training.distributed_world_size: 4
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+        dataset.batch_size: 48
+        task.h5_format: false
+        task.load_clap_emb: true
+        model.proj_type: 2
+        model.clap_loss: 1.0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 8
+        model.add_conv: false
+        model.average_top_k_layers: 12
+        model.depth: 12
+        optimization.lr:
+        - 0.0005
+        optimizer.groups.default.lr_float: 0.0005
+        optimization.update_freq:
+        - 1
+        optimization.max_update: 400000
+    rr-d10:
+      teacher: clap
+      source: multirun_clap_d10_fullckpt
+      overrides:
+        checkpoint.reset_optimizer: false
+        checkpoint.reset_lr_scheduler: false
+        checkpoint.reset_dataloader: false
+        checkpoint.no_save_optimizer_state: false
+        checkpoint.no_last_checkpoints: false
+        checkpoint.keep_interval_updates: -1
+        checkpoint.save_interval_updates: 10000
+        distributed_training.distributed_world_size: 4
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+        dataset.batch_size: 48
+        task.h5_format: false
+        task.load_clap_emb: true
+        model.proj_type: 2
+        model.clap_loss: 1.0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 10
+        model.add_conv: false
+        model.average_top_k_layers: 12
+        model.depth: 12
+        optimization.lr:
+        - 0.0005
+        optimizer.groups.default.lr_float: 0.0005
+        optimization.update_freq:
+        - 1
+        optimization.max_update: 400000
+    rr-d12:
+      teacher: clap
+      source: multirun_clap_d12_fullckpt
+      overrides:
+        checkpoint.reset_optimizer: false
+        checkpoint.reset_lr_scheduler: false
+        checkpoint.reset_dataloader: false
+        checkpoint.no_save_optimizer_state: false
+        checkpoint.no_last_checkpoints: false
+        checkpoint.keep_interval_updates: -1
+        checkpoint.save_interval_updates: 10000
+        distributed_training.distributed_world_size: 4
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+        dataset.batch_size: 48
+        task.h5_format: false
+        task.load_clap_emb: true
+        model.proj_type: 2
+        model.clap_loss: 1.0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.add_conv: false
+        model.average_top_k_layers: 12
+        model.depth: 12
+        optimization.lr:
+        - 0.0005
+        optimizer.groups.default.lr_float: 0.0005
+        optimization.update_freq:
+        - 1
+        optimization.max_update: 400000
+    rr-mean-pool:
+      teacher: clap
+      source: multirun_clap_d12_mean_pool_fullckpt
+      overrides:
+        checkpoint.reset_optimizer: false
+        checkpoint.reset_lr_scheduler: false
+        checkpoint.reset_dataloader: false
+        checkpoint.no_save_optimizer_state: false
+        checkpoint.no_last_checkpoints: false
+        checkpoint.keep_interval_updates: -1
+        checkpoint.save_interval_updates: 10000
+        distributed_training.distributed_world_size: 4
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+        dataset.batch_size: 48
+        task.h5_format: false
+        task.load_clap_emb: true
+        model.proj_type: 2
+        model.clap_loss: 1.0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.clap_pooling: mean
+        model.add_conv: false
+        model.average_top_k_layers: 12
+        model.depth: 12
+        optimization.lr:
+        - 0.0005
+        optimizer.groups.default.lr_float: 0.0005
+        optimization.update_freq:
+        - 1
+        optimization.max_update: 400000
+    mr-12l:
+      teacher: none
+      source: multirun_conv_12L
+      overrides:
+        checkpoint.reset_optimizer: false
+        checkpoint.reset_lr_scheduler: false
+        checkpoint.reset_dataloader: false
+        checkpoint.no_save_optimizer_state: false
+        checkpoint.no_last_checkpoints: false
+        checkpoint.keep_interval_updates: -1
+        checkpoint.save_interval_updates: 10000
+        distributed_training.distributed_world_size: 4
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+        dataset.batch_size: 48
+        task.h5_format: false
+        task.load_clap_emb: false
+        model.proj_type: null
+        model.clap_loss: 0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.add_conv: true
+        model.average_top_k_layers: 12
+        model.depth: 12
+        optimization.lr:
+        - 0.0005
+        optimizer.groups.default.lr_float: 0.0005
+        optimization.update_freq:
+        - 1
+        optimization.max_update: 400000
+    cat-12l:
+      teacher: clap
+      source: multirun_conv_clap_12L_fullckpt
+      overrides:
+        checkpoint.reset_optimizer: false
+        checkpoint.reset_lr_scheduler: false
+        checkpoint.reset_dataloader: false
+        checkpoint.no_save_optimizer_state: false
+        checkpoint.no_last_checkpoints: false
+        checkpoint.keep_interval_updates: -1
+        checkpoint.save_interval_updates: 20000
+        distributed_training.distributed_world_size: 4
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+        dataset.batch_size: 48
+        task.h5_format: false
+        task.load_clap_emb: true
+        model.proj_type: 2
+        model.clap_loss: 1.0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.add_conv: true
+        model.average_top_k_layers: 12
+        model.depth: 12
+        optimization.lr:
+        - 0.0005
+        optimizer.groups.default.lr_float: 0.0005
+        optimization.update_freq:
+        - 1
+        optimization.max_update: 400000
+    single-r4:
+      teacher: none
+      source: multirun_single_r4
+      overrides:
+        distributed_training.distributed_world_size: 4
+        dataset.num_workers: 16
+        dataset.data_buffer_size: 16
+        dataset.batch_size: 3
+        task.h5_format: false
+        task.load_clap_emb: false
+        model.proj_type: null
+        model.clap_loss: 0
+        model.average_top_k_layers: 12
+        model.add_conv: true
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.dispersive_loss: 0
+        model.dispersive_loss_layer: 0
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.depth: 12
+        model.modalities.image.conv_option: 7
+        model.modalities.image.patch_size: 4
+        model.modalities.image.mask_prob: 0.8
+        checkpoint.keep_interval_updates: -1
+        checkpoint.save_interval_updates: 10000
+        optimization.max_update: 400000
+    single-r8:
+      teacher: none
+      source: multirun_single_r8
+      overrides:
+        distributed_training.distributed_world_size: 4
+        dataset.num_workers: 16
+        dataset.data_buffer_size: 16
+        dataset.batch_size: 12
+        task.h5_format: false
+        task.load_clap_emb: false
+        model.proj_type: null
+        model.clap_loss: 0
+        model.average_top_k_layers: 12
+        model.add_conv: true
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 0
+        model.dispersive_loss: 0
+        model.dispersive_loss_layer: 0
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.depth: 12
+        model.modalities.image.conv_option: 8
+        model.modalities.image.patch_size: 8
+        model.modalities.image.mask_prob: 0.8
+        checkpoint.keep_interval_updates: -1
+        checkpoint.save_interval_updates: 10000
+        optimization.max_update: 400000
+    rr-d6:
+      teacher: clap
+      source: legacy pretraining_AS2M.sh clap 7
+      overrides:
+        dataset.batch_size: 96
+        task.load_clap_emb: true
+        model.proj_type: 2
+        model.clap_loss: 1.0
+        model.clap_loss_type: mse
+        model.clap_loss_layer: 6
+        model.add_conv: false
+        model.depth: 12
+        model.average_top_k_layers: 12
+        model.add_bottleneck: false
+        model.bottleneck_dim: 768
+        model.modalities.image.conv_option: 0
+        model.modalities.image.patch_size: 16
+        model.modalities.image.mask_prob: 0.8
+        optimization.max_update: 400000
+        checkpoint.save_interval_updates: 10000
+        checkpoint.keep_interval_updates: -1
+        distributed_training.distributed_world_size: 2
+        dataset.num_workers: 24
+        dataset.data_buffer_size: 48
+finetune:
+  common:
+    task.roll_aug: true
+    model.prediction_mode: PredictionMode.CLS_TOKEN
+  variants:
+    as2m:
+      source: multirun_sft_12L_as2m
+      overrides:
+        common.seed: 1
+        checkpoint.best_checkpoint_metric: mAP
+        distributed_training.distributed_world_size: 4
+        distributed_training.find_unused_parameters: true
+        dataset.batch_size: 16
+        dataset.required_batch_size_multiple: 2
+        dataset.num_workers: 12
+        dataset.data_buffer_size: 96
+        criterion.can_sum: false
+        common.all_gather_list_size: 1048576
+        task.h5_format: false
+        task.AS2M_finetune: true
+        task.load_clap_emb: false
+        task.target_length: 1024
+        optimization.update_freq:
+        - 1
+        model.num_classes: 527
+        model.mixup: 0.8
+        model.mask_ratio: 0.2
+        model.add_bottleneck: false
+        model.linear_classifier: false
+        model.linear_layer: 0
+    as20k:
+      source: multirun_sft_12L_as20k
+      overrides:
+        common.seed: 1
+        checkpoint.best_checkpoint_metric: mAP
+        distributed_training.distributed_world_size: 1
+        dataset.batch_size: 48
+        dataset.required_batch_size_multiple: 2
+        dataset.num_workers: 12
+        dataset.data_buffer_size: 48
+        criterion.can_sum: false
+        common.all_gather_list_size: 1048576
+        optimization.update_freq:
+        - 1
+        task.target_length: 1024
+        task.load_clap_emb: false
+        task.load_source_file: true
+        task.load_mel_file: false
+        optimization.max_update: 40000
+        optimizer.groups.default.lr_scheduler.warmup_updates: 4000
+        model.num_classes: 527
+        model.mixup: 0.8
+        model.mask_ratio: 0.2
+        model.linear_classifier: false
+        model.linear_layer: 0
+        model.add_bottleneck: false
+    esc50:
+      source: multirun_sft_repeat6_esc50_conv_clap_0_seed1_fold1
+      overrides:
+        common.log_interval: 100
+        common.seed: 1
+        distributed_training.distributed_world_size: 1
+        dataset.batch_size: 48
+        criterion.log_keys:
+        - correct
+        task.esc50_eval: true
+        task.target_length: 512
+        task.load_clap_emb: false
+        optimization.max_update: 4000
+        optimizer.groups.default.lr_scheduler.warmup_updates: 400
+        model.num_classes: 50
+        model.esc50_eval: true
+        model.mixup: 0.0
+        model.target_length: 512
+        model.mask_ratio: 0.4
+        model.label_smoothing: 0.1
+    spcv2:
+      source: multirun_sft_12L_spcv2
+      overrides:
+        common.seed: 42
+        dataset.batch_size: 256
+        criterion.log_keys:
+        - correct
+        task.spcv2_eval: true
+        task.target_length: 128
+        task.noise: true
+        optimization.lr:
+        - 0.0002
+        optimizer.groups.default.lr_float: 0.0002
+        optimization.max_update: 40000
+        optimizer.groups.default.lr_scheduler.warmup_updates: 4000
+        model.num_classes: 35
+        model.spcv2_eval: true
+        model.mixup: 0.8
+        model.target_length: 128
+        model.mask_ratio: 0.2
+        model.label_smoothing: 0.1
+    as20k-mean:
+      source: as20k-mean
+      overrides:
+        common.seed: 1
+        checkpoint.best_checkpoint_metric: mAP
+        distributed_training.distributed_world_size: 1
+        dataset.batch_size: 48
+        dataset.required_batch_size_multiple: 2
+        dataset.num_workers: 12
+        dataset.data_buffer_size: 48
+        criterion.can_sum: false
+        common.all_gather_list_size: 1048576
+        optimization.update_freq:
+        - 1
+        task.target_length: 1024
+        task.load_clap_emb: false
+        task.load_source_file: true
+        task.load_mel_file: false
+        optimization.max_update: 40000
+        optimizer.groups.default.lr_scheduler.warmup_updates: 4000
+        model.num_classes: 527
+        model.mixup: 0.8
+        model.mask_ratio: 0.2
+        model.linear_classifier: false
+        model.linear_layer: 0
+        model.add_bottleneck: false
+        model.prediction_mode: PredictionMode.MEAN_POOLING
+    as20k-concat:
+      source: as20k-concat
+      overrides:
+        common.seed: 1
+        checkpoint.best_checkpoint_metric: mAP
+        distributed_training.distributed_world_size: 1
+        dataset.batch_size: 48
+        dataset.required_batch_size_multiple: 2
+        dataset.num_workers: 12
+        dataset.data_buffer_size: 48
+        criterion.can_sum: false
+        common.all_gather_list_size: 1048576
+        optimization.update_freq:
+        - 1
+        task.target_length: 1024
+        task.load_clap_emb: true
+        task.load_source_file: true
+        task.load_mel_file: false
+        optimization.max_update: 40000
+        optimizer.groups.default.lr_scheduler.warmup_updates: 4000
+        model.num_classes: 527
+        model.mixup: 0.8
+        model.mask_ratio: 0.2
+        model.linear_classifier: false
+        model.linear_layer: 0
+        model.add_bottleneck: false
+        model.prediction_mode: PredictionMode.CONCAT
+    as20k-concat-cls:
+      source: as20k-concat-cls
+      overrides:
+        common.seed: 1
+        checkpoint.best_checkpoint_metric: mAP
+        distributed_training.distributed_world_size: 1
+        dataset.batch_size: 48
+        dataset.required_batch_size_multiple: 2
+        dataset.num_workers: 12
+        dataset.data_buffer_size: 48
+        criterion.can_sum: false
+        common.all_gather_list_size: 1048576
+        optimization.update_freq:
+        - 1
+        task.target_length: 1024
+        task.load_clap_emb: true
+        task.load_source_file: true
+        task.load_mel_file: false
+        optimization.max_update: 40000
+        optimizer.groups.default.lr_scheduler.warmup_updates: 4000
+        model.num_classes: 527
+        model.mixup: 0.8
+        model.mask_ratio: 0.2
+        model.linear_classifier: false
+        model.linear_layer: 0
+        model.add_bottleneck: false
+        model.prediction_mode: PredictionMode.CONCAT_CLS

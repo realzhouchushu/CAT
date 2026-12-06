@@ -2,3 +2,6 @@
     path = fairseq/model_parallel/megatron
     url = https://github.com/ngoyal2707/Megatron-LM
     branch = fairseq
+[submodule "examples/cat/audio_caption/src/slam_llm/models/AudioMAE"]
+	path = examples/cat/audio_caption/src/slam_llm/models/AudioMAE
+	url = https://github.com/facebookresearch/AudioMAE.git

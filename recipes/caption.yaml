@@ -1,0 +1,510 @@
+stages:
+  pretrain:
+    common:
+      dataset_config:
+        prompt: Describe the audio you hear.
+        encoder_projector_ds_rate: 5
+        dataset: audio_dataset
+      model_config:
+        llm_name: vicuna-7b-v1.5
+        llm_dim: 4096
+        encoder_ds_rate: 2
+        encoder_projector_ds_rate: 5
+        encoder_projector: linear
+      train_config:
+        model_name: aac
+        freeze_encoder: true
+        freeze_llm: false
+        batching_strategy: custom
+        warmup_steps: 1000
+        total_steps: 100000
+        lr: 0.0001
+        batch_size_training: 16
+        val_batch_size: 16
+        num_workers_dataloader: 4
+        use_fp16: true
+        seed: 666
+        use_peft: true
+        peft_config:
+          peft_method: lora
+        num_epochs: 3
+      metric: acc
+    variants:
+      official:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: eat
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: eat
+          encoder_dim: 768
+        train_config:
+          validation_interval: 1000
+          run_validation: true
+          specaug: true
+      baseline:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: eat
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: eat
+          encoder_dim: 768
+        train_config:
+          validation_interval: 1000
+          run_validation: true
+          specaug: true
+      rr:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: eat
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: eat
+          encoder_dim: 768
+        train_config:
+          validation_interval: 1000
+          run_validation: true
+          specaug: true
+      mr:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: eat
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: eat
+          encoder_dim: 768
+        train_config:
+          validation_interval: 2000
+          run_validation: false
+          specaug: true
+      cat:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: eat
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: eat
+          encoder_dim: 768
+        train_config:
+          validation_interval: 1000
+          run_validation: true
+          specaug: true
+      cat12l:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: eat
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: eat
+          encoder_dim: 768
+        train_config:
+          validation_interval: 2000
+          run_validation: false
+          specaug: true
+      ast:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: ast
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: ast
+          encoder_dim: 768
+        train_config:
+          validation_interval: 2000
+          run_validation: false
+          specaug: true
+      audiomae:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: audiomae
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: audiomae
+          encoder_dim: 768
+        train_config:
+          validation_interval: 2000
+          run_validation: false
+          specaug: true
+      laion_clap:
+        dataset_config:
+          input_type: raw
+          model_name: laion_clap
+          max_audio_sec: 10.24
+        model_config:
+          encoder_name: laion_clap
+          encoder_dim: 1024
+        train_config:
+          validation_interval: 2000
+          run_validation: false
+      beats:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: beats
+          max_audio_sec: 10.24
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: beats
+          encoder_dim: 768
+        train_config:
+          validation_interval: 2000
+          run_validation: false
+          specaug: true
+      m2d:
+        dataset_config:
+          input_type: raw
+          model_name: m2d
+          max_audio_sec: 10.24
+        model_config:
+          encoder_name: m2d
+          encoder_dim: 3840
+        train_config:
+          validation_interval: 2000
+          run_validation: false
+  sft:
+    common:
+      dataset_config:
+        prompt: Describe the audio you hear.
+        encoder_projector_ds_rate: 5
+        dataset: audio_dataset
+      model_config:
+        llm_name: vicuna-7b-v1.5
+        llm_dim: 4096
+        encoder_ds_rate: 2
+        encoder_projector_ds_rate: 5
+        encoder_projector: linear
+      train_config:
+        model_name: aac
+        freeze_encoder: true
+        freeze_llm: false
+        batching_strategy: custom
+        num_epochs: 10
+        warmup_steps: 1000
+        total_steps: 100000
+        lr: 8.0e-06
+        validation_interval: 500
+        batch_size_training: 4
+        val_batch_size: 4
+        num_workers_dataloader: 4
+        use_fp16: true
+        seed: 10086
+        use_peft: true
+        run_validation: true
+        peft_config:
+          peft_method: lora
+      metric: acc
+    variants:
+      official:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: eat
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: eat
+          encoder_dim: 768
+        train_config:
+          specaug: true
+      baseline:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: eat
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: eat
+          encoder_dim: 768
+        train_config:
+          specaug: true
+      rr:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: eat
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: eat
+          encoder_dim: 768
+        train_config:
+          specaug: true
+      mr:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: eat
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: eat
+          encoder_dim: 768
+        train_config:
+          specaug: true
+      cat:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: eat
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: eat
+          encoder_dim: 768
+        train_config:
+          specaug: true
+      cat12l:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: eat
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: eat
+          encoder_dim: 768
+        train_config:
+          specaug: true
+      ast:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: ast
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: ast
+          encoder_dim: 768
+        train_config:
+          specaug: true
+      audiomae:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: audiomae
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: audiomae
+          encoder_dim: 768
+        train_config:
+          specaug: true
+      laion_clap:
+        dataset_config:
+          input_type: raw
+          model_name: laion_clap
+        model_config:
+          encoder_name: laion_clap
+          encoder_dim: 1024
+      beats:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: beats
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: beats
+          encoder_dim: 768
+        train_config:
+          specaug: true
+      m2d:
+        dataset_config:
+          input_type: raw
+          model_name: m2d
+        model_config:
+          encoder_name: m2d
+          encoder_dim: 3840
+  eval:
+    common:
+      dataset_config:
+        prompt: Describe the audio you hear.
+        encoder_projector_ds_rate: 5
+        dataset: audio_dataset
+        inference_mode: true
+      model_config:
+        llm_name: vicuna-7b-v1.5
+        llm_dim: 4096
+        encoder_projector: linear
+        encoder_projector_ds_rate: 5
+      train_config:
+        model_name: aac
+        batching_strategy: custom
+        num_epochs: 1
+        val_batch_size: 4
+        num_workers_dataloader: 0
+        freeze_encoder: true
+        freeze_llm: false
+        use_peft: true
+    variants:
+      official:
+        dataset_config:
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: eat
+          normalize: true
+          input_type: mel
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: eat
+          encoder_dim: 768
+          normalize: true
+      baseline:
+        dataset_config:
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: eat
+          normalize: true
+          input_type: mel
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: eat
+          encoder_dim: 768
+          normalize: true
+      rr:
+        dataset_config:
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: eat
+          normalize: true
+          input_type: mel
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: eat
+          encoder_dim: 768
+          normalize: true
+      mr:
+        dataset_config:
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: eat
+          normalize: true
+          input_type: mel
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: eat
+          encoder_dim: 768
+          normalize: true
+      cat:
+        dataset_config:
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: eat
+          normalize: true
+          input_type: mel
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: eat
+          encoder_dim: 768
+          normalize: true
+      cat12l:
+        dataset_config:
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: eat
+          normalize: true
+          input_type: mel
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: eat
+          encoder_dim: 768
+          normalize: true
+      ast:
+        dataset_config:
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: ast
+          normalize: true
+          input_type: mel
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: ast
+          encoder_dim: 768
+          normalize: true
+      audiomae:
+        dataset_config:
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: audiomae
+          normalize: true
+          input_type: mel
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: audiomae
+          encoder_dim: 768
+          normalize: true
+      laion_clap:
+        dataset_config:
+          input_type: raw
+          model_name: laion_clap
+        model_config:
+          encoder_name: laion_clap
+          encoder_ds_rate: 2
+          encoder_dim: 1024
+      beats:
+        dataset_config:
+          input_type: mel
+          fbank_mean: -4.268
+          fbank_std: 4.569
+          model_name: beats
+          normalize: true
+          fixed_length: true
+          target_length: 1024
+        model_config:
+          encoder_name: beats
+          encoder_ds_rate: 2
+          encoder_dim: 768
+          normalize: true
+      m2d:
+        dataset_config:
+          input_type: raw
+          model_name: m2d
+        model_config:
+          encoder_name: m2d
+          encoder_ds_rate: 2
+          encoder_dim: 3840

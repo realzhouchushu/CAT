@@ -218,6 +218,21 @@ def main(kwargs: DictConfig):
         pin_memory=True,
         **train_dl_kwargs,
     )
+    warm_start_step = int(os.environ.get("AAC_WARM_START_STEP", "0"))
+    warm_start_loader = None
+    if warm_start_step:
+        if (train_config.batching_strategy != "custom" or train_config.gradient_accumulation_steps != 1
+                or train_dl_kwargs.get("sampler") is not None or not kwargs.get("ckpt_path")):
+            raise ValueError("Caption warm start requires a checkpoint and sequential single-worker batches")
+        if not 0 < warm_start_step < train_config.num_epochs * len(train_dataloader):
+            raise ValueError(f"Warm-start step outside training run: {warm_start_step}")
+        first_batch = warm_start_step % len(train_dataloader)
+        if first_batch:
+            first_example = first_batch * train_config.batch_size_training
+            remaining = torch.utils.data.Subset(dataset_train, range(first_example, len(dataset_train)))
+            warm_start_loader = torch.utils.data.DataLoader(
+                remaining, num_workers=train_config.num_workers_dataloader, pin_memory=True, **train_dl_kwargs
+            )
 
     eval_dataloader = None
     if train_config.run_validation:
@@ -249,14 +264,17 @@ def main(kwargs: DictConfig):
             lr=train_config.lr,
             weight_decay=train_config.weight_decay,
         )
-    # scheduler = StepLR(optimizer, step_size=1, gamma=train_config.gamma)
+    if warm_start_step:
+        for group in optimizer.param_groups:
+            group["initial_lr"] = group["lr"]
     scheduler = torch.optim.lr_scheduler.LambdaLR(
         optimizer, 
         lr_lambda=lambda step: (
             min(step / train_config.warmup_steps, 1) if step < train_config.warmup_steps
             else  max(0.0, 1 - (step - train_config.warmup_steps) / (train_config.total_steps - train_config.warmup_steps))
             # else 1
-        )
+        ),
+        last_epoch=warm_start_step - 1,
     )
 
     # Start the training process
@@ -273,6 +291,8 @@ def main(kwargs: DictConfig):
         fsdp_config if train_config.enable_fsdp else None,
         local_rank if train_config.enable_fsdp or train_config.enable_ddp else None,
         rank if train_config.enable_fsdp or train_config.enable_ddp else None,
+        warm_start_step=warm_start_step,
+        warm_start_loader=warm_start_loader,
     )
     if not (train_config.enable_fsdp or train_config.enable_ddp) or rank==0:
         [logger.info(f'Key: {k}, Value: {v}') for k, v in results.items()]

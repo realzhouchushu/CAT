@@ -139,6 +139,14 @@ class ImageEncoder(ModalitySpecificEncoder):
             elif modality_cfg.conv_option == 6:
                 resolution = [4, 8, 16, 32]
                 in_chans = [modality_cfg.in_chans, 256, 384, 768, modality_cfg.embed_dim]
+            elif modality_cfg.conv_option == 7:
+                # Single-resolution baseline at r=4 (8192 tokens for 1024x128 input).
+                resolution = [4]
+                in_chans = [modality_cfg.in_chans, modality_cfg.embed_dim]
+            elif modality_cfg.conv_option == 8:
+                # Single-resolution baseline at r=8 (2048 tokens for 1024x128 input).
+                resolution = [8]
+                in_chans = [modality_cfg.in_chans, modality_cfg.embed_dim]
             else:
                 raise ValueError(f"Invalid conv option: {modality_cfg.conv_option}")
             

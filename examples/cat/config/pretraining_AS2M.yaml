@@ -18,7 +18,7 @@ checkpoint:
 
 task:
   _name: mae_image_pretraining
-  data: /hpc_stor03/sjtu_home/wenxi.chen/mydata/audio/unbalanced_train
+  data: ???
   rebuild_batches: true
   key: source
   precompute_mask_config: {}

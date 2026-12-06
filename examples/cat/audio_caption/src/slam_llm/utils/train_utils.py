@@ -1,10 +1,13 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 # This software may be used and distributed according to the terms of the Llama 2 Community License Agreement.
 
+import json
+import math
 import os
 import time
 import yaml
 from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
 from pkg_resources import packaging
 from torch.distributed.algorithms.join import Join
@@ -39,11 +42,26 @@ def set_tokenizer_params(tokenizer: LlamaTokenizer):
     tokenizer.pad_token_id = 0
     tokenizer.padding_side = "left"
 
+# Probe-only hard stop: when PROBE_MAX_STEPS is set, training stops after that
+# many optimizer steps even though the lr schedule (total_steps) keeps running.
+# Unset by default, so normal training is unaffected.
+_PROBE_MAX_STEPS = int(os.environ.get("PROBE_MAX_STEPS", "0") or 0)
+_SAVE_ALL_CHECKPOINTS = os.environ.get("AAC_SAVE_ALL_CHECKPOINTS") == "1"
+_USE_BF16 = os.environ.get("AAC_USE_BF16") == "1"
+_FAIL_ON_NONFINITE = os.environ.get("AAC_FAIL_ON_NONFINITE") == "1"
+
+
+def _autocast(train_config):
+    if not train_config.use_fp16:
+        return nullcontext
+    return partial(torch.cuda.amp.autocast, dtype=torch.bfloat16 if _USE_BF16 else torch.float16)
+
+
 # Converting Bytes to Megabytes
 def byte2mb(x):
     return int(x / 2**20)
 
-def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_scheduler, gradient_accumulation_steps, train_config, log_config, fsdp_config=None, local_rank=None, rank=None):
+def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_scheduler, gradient_accumulation_steps, train_config, log_config, fsdp_config=None, local_rank=None, rank=None, *, warm_start_step=0, warm_start_loader=None):
     """
     Trains the model on the given dataloader
 
@@ -62,18 +80,35 @@ def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_sche
 
     Returns: results dictionary containing average training and validation perplexity and loss
     """
+    max_updates = int(os.environ.get("AAC_MAX_UPDATES", "0"))
+    publish_epoch_checkpoints = os.environ.get("AAC_EPOCH_CHECKPOINTS") == "1"
+    if publish_epoch_checkpoints and (
+        train_config.enable_fsdp or train_config.enable_ddp or not train_config.run_validation
+        or not train_config.use_peft or not train_config.save_model or warm_start_step
+    ):
+        raise ValueError("Epoch checkpoint handoff requires a fresh single-GPU PEFT run with validation")
+    if max_updates and (
+        max_updates < 0
+        or gradient_accumulation_steps != 1
+        or train_config.batching_strategy != "custom"
+        or train_config.enable_fsdp
+        or train_config.enable_ddp
+        or warm_start_step
+    ):
+        raise ValueError("AAC_MAX_UPDATES requires fresh single-GPU custom batching with accumulation 1")
+    completed_updates = 0
     # Create a gradient scaler for fp16
     # if train_config.use_fp16 and train_config.enable_fsdp:
     #     scaler = ShardedGradScaler()
     # elif train_config.use_fp16 and not train_config.enable_fsdp:
     #     scaler = torch.cuda.amp.GradScaler()
     if train_config.use_fp16:
-        scaler = torch.cuda.amp.GradScaler()
+        scaler = torch.cuda.amp.GradScaler(enabled=not _USE_BF16)
         if train_config.enable_fsdp:
-            scaler = ShardedGradScaler()
+            scaler = ShardedGradScaler(enabled=not _USE_BF16)
     if train_config.enable_fsdp or train_config.enable_ddp:
         world_size = int(os.environ["WORLD_SIZE"])
-    autocast = torch.cuda.amp.autocast if train_config.use_fp16 else nullcontext
+    autocast = _autocast(train_config)
     
     train_prep = []
     train_loss = []
@@ -84,9 +119,17 @@ def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_sche
     epoch_times = []
     checkpoint_times = []
     results = {}
-    best_val_loss = float("inf")
+    best_val_loss = float(os.environ.get("AAC_WARM_START_BEST_LOSS", "inf")) if warm_start_step else float("inf")
     best_val_acc = 0.0
-    for epoch in range(train_config.num_epochs):
+    first_epoch, first_batch = divmod(warm_start_step, len(train_dataloader)) if warm_start_step else (0, 0)
+    if warm_start_step:
+        logger.info(f"Caption warm start at global step {warm_start_step}, epoch {first_epoch + 1}, "
+                    f"batch {first_batch}, lr {lr_scheduler.get_last_lr()[0]:.9g}")
+    for epoch in range(first_epoch, train_config.num_epochs):
+        epoch_best_loss = float("inf")
+        epoch_best_checkpoint = None
+        offset = first_batch if epoch == first_epoch else 0
+        epoch_loader = warm_start_loader if offset else train_dataloader
         epoch_start_time = time.perf_counter()
         from contextlib import ExitStack
         memtrace = MemoryTrace()
@@ -103,14 +146,17 @@ def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_sche
             for cm in context_managers:
                 stack.enter_context(cm)
             model.train()
+            if offset and train_config.run_validation:
+                # The Caption loop stays in eval mode after in-epoch validation.
+                model.eval()
             total_loss = 0.0
             total_acc = 0.0
             if train_config.batching_strategy != "dynamic":
                 total_length = len(train_dataloader)//gradient_accumulation_steps
-                pbar = tqdm(colour="blue", desc=f"Training Epoch: {epoch+1}", total=total_length, dynamic_ncols=True)
+                pbar = tqdm(colour="blue", desc=f"Training Epoch: {epoch+1}", total=total_length, initial=offset, dynamic_ncols=True)
             else:
                 pbar = tqdm(colour="blue", desc=f"Training Epoch: {epoch+1}", dynamic_ncols=True)
-            for step, batch in enumerate(train_dataloader):
+            for step, batch in enumerate(epoch_loader, start=offset):
                 # if step < 25000:
                 #     logger.info(f"step: {step}")
                 #     continue
@@ -129,6 +175,8 @@ def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_sche
                     outputs, *rest = model(**batch)
                 acc = rest[0] if rest else -1
                 loss = outputs.loss
+                if (_FAIL_ON_NONFINITE or publish_epoch_checkpoints) and not torch.isfinite(loss).item():
+                    raise FloatingPointError(f"Non-finite AAC loss at epoch {epoch + 1}, step {step + 1}")
 
                 loss = loss / gradient_accumulation_steps
                 acc = acc / gradient_accumulation_steps
@@ -146,14 +194,20 @@ def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_sche
                     scaler.scale(loss).backward()
 
                     if (step + 1) % gradient_accumulation_steps == 0 or (train_config.batching_strategy != "dynamic" and step == len(train_dataloader) - 1):
+                        previous_scale = scaler.get_scale() if max_updates else None
                         scaler.step(optimizer)
                         scaler.update()
+                        if max_updates and scaler.get_scale() < previous_scale:
+                            # Overflow skipped the optimizer step. Keep the LR and update count.
+                            optimizer.zero_grad()
+                            pbar.update(1)
+                            continue
                         if lr_scheduler is not None:
                             lr_scheduler.step()
                             current_lr = lr_scheduler.get_last_lr()[0]
                         else:
                             current_lr = optimizer.param_groups[0]["lr"]
-                        if current_lr == 0:
+                        if current_lr == 0 and not max_updates:
                             break
                         if log_config.use_wandb and step % log_config.log_interval == 0:
                             if train_config.enable_fsdp or train_config.enable_ddp:
@@ -173,7 +227,7 @@ def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_sche
                             current_lr = lr_scheduler.get_last_lr()[0]
                         else:
                             current_lr = optimizer.param_groups[0]["lr"]
-                        if current_lr == 0:
+                        if current_lr == 0 and not max_updates:
                             break
                         if log_config.use_wandb and step % log_config.log_interval == 0:
                             if train_config.enable_fsdp or train_config.enable_ddp:
@@ -184,9 +238,14 @@ def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_sche
                         optimizer.zero_grad()
                         pbar.update(1)
 
+                if max_updates:
+                    completed_updates += 1
+                    checkpoint_step = completed_updates
+                else:
+                    checkpoint_step = epoch * total_length + step + 1 if train_config.batching_strategy != "dynamic" else step + 1
                 pbar.set_description(f"Training Epoch: {epoch+1}/{train_config.num_epochs}, step {step}/{len(train_dataloader) if train_config.batching_strategy != 'dynamic' else ''} completed (loss: {loss.detach().float()}, acc: {acc})")
                 
-                if (epoch * total_length + step + 1 if train_config.batching_strategy != "dynamic" else step + 1) % train_config.validation_interval == 0:
+                if checkpoint_step % train_config.validation_interval == 0 or (max_updates and completed_updates == max_updates):
                     if train_config.run_validation:
                         eval_ppl, eval_epoch_loss, *rest = evaluation(model, train_config, eval_dataloader, local_rank, tokenizer)
                         eval_epoch_acc = rest[0] if rest else -1
@@ -195,7 +254,9 @@ def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_sche
                         eval_epoch_loss = float("inf")
                         eval_epoch_acc = -1
                     checkpoint_start_time = time.perf_counter()
-                    if train_config.save_model and (eval_epoch_loss < best_val_loss or train_config.run_validation == False):
+                    improved = eval_epoch_loss < best_val_loss
+                    epoch_improved = publish_epoch_checkpoints and eval_epoch_loss < epoch_best_loss
+                    if train_config.save_model and (improved or epoch_improved or not train_config.run_validation or _SAVE_ALL_CHECKPOINTS):
                         checkpoint_name = f"{train_config.model_name}_epoch_{str(epoch+1)}_step_{step+1}"
                         if train_config.enable_fsdp or train_config.enable_ddp:
                             dist.barrier()
@@ -227,6 +288,15 @@ def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_sche
                                 save_model_checkpoint_peft(
                                         model, optimizer, rank, train_config, checkpoint_name=checkpoint_name
                                     )
+                                if epoch_improved:
+                                    epoch_best_loss = float(eval_epoch_loss)
+                                    epoch_best_checkpoint = Path(train_config.output_dir) / checkpoint_name / "model.pt"
+                                if (_SAVE_ALL_CHECKPOINTS or publish_epoch_checkpoints) and improved:
+                                    output_dir = Path(train_config.output_dir)
+                                    new_link = output_dir / ".best-val.pt.tmp"
+                                    new_link.unlink(missing_ok=True)
+                                    new_link.symlink_to(Path(checkpoint_name) / "model.pt")
+                                    new_link.replace(output_dir / "best-val.pt")
                             if train_config.enable_fsdp or train_config.enable_ddp:
                                 if rank==0:
                                     logger.info(f"PEFT modules are saved in {train_config.output_dir} directory")
@@ -339,6 +409,12 @@ def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_sche
                         with autocast():
                             logger.info(model.inference(train_config.run_test_during_validation_file, train_config.run_test_during_validation_prompt))
                         logger.info("=====================================")
+                if max_updates and completed_updates == max_updates:
+                    logger.info(f"Caption reached global update {completed_updates} at epoch {epoch + 1}, batch {step + 1}")
+                    break
+                if _PROBE_MAX_STEPS and (step + 1) >= _PROBE_MAX_STEPS:
+                    logger.info(f"[probe] hard stop after step {step+1} (PROBE_MAX_STEPS={_PROBE_MAX_STEPS})")
+                    break
             pbar.close()
 
         epoch_end_time = time.perf_counter()-epoch_start_time
@@ -347,8 +423,12 @@ def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_sche
         if torch.cuda.device_count() > 1 and (train_config.enable_fsdp or train_config.enable_ddp):
             dist.all_reduce(total_loss, op=dist.ReduceOp.SUM)
             dist.all_reduce(total_acc, op=dist.ReduceOp.SUM)
-        train_epoch_loss = total_loss / (len(train_dataloader)  if train_config.batching_strategy != "dynamic" else (step + 1) )
-        train_epoch_acc = total_acc / (len(train_dataloader) if train_config.batching_strategy != "dynamic" else (step + 1) )
+        if max_updates or train_config.batching_strategy == "dynamic":
+            processed_batches = step + 1 - offset
+        else:
+            processed_batches = len(epoch_loader)
+        train_epoch_loss = total_loss / processed_batches
+        train_epoch_acc = total_acc / processed_batches
         if train_config.enable_fsdp or train_config.enable_ddp:
             train_epoch_loss = train_epoch_loss/world_size
             train_epoch_acc = train_epoch_acc/world_size
@@ -357,6 +437,18 @@ def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_sche
         train_prep.append(train_perplexity)
         train_loss.append(train_epoch_loss)
         train_acc.append(train_epoch_acc)
+
+        if publish_epoch_checkpoints:
+            if epoch_best_checkpoint is None or not math.isfinite(epoch_best_loss) or step + 1 != len(epoch_loader):
+                raise RuntimeError(f"Epoch {epoch + 1} did not produce a complete validated checkpoint")
+            handoff = Path(train_config.output_dir) / f"epoch-{epoch + 1:02d}.json"
+            pending = handoff.with_suffix(".tmp")
+            pending.write_text(json.dumps({
+                "epoch": epoch + 1,
+                "checkpoint": str(epoch_best_checkpoint.resolve(strict=True)),
+                "validation_loss": epoch_best_loss,
+            }) + "\n")
+            pending.replace(handoff)
 
         if log_config.use_wandb:
             if train_config.enable_fsdp or train_config.enable_ddp:
@@ -387,7 +479,11 @@ def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_sche
 
         # Update the learning rate as needed
         # lr_scheduler.step()
+        if max_updates and completed_updates == max_updates:
+            break
 
+    if max_updates and completed_updates != max_updates:
+        raise RuntimeError(f"Caption finished {completed_updates} of {max_updates} required optimizer updates")
     avg_epoch_time = sum(epoch_times)/ len(epoch_times)
     avg_checkpoint_time = sum(checkpoint_times)/ len(checkpoint_times) if len(checkpoint_times) > 0 else 0
     avg_train_prep = sum(train_prep)/len(train_prep)
@@ -432,7 +528,7 @@ def evaluation(model,train_config, eval_dataloader, local_rank, tokenizer):
     eval_preds = []
     eval_loss = 0.0  # Initialize evaluation loss
     eval_acc = 0.0
-    autocast = torch.cuda.amp.autocast if train_config.use_fp16 else nullcontext # (Fix:MZY): fix expected scalar type mismatch in norm 
+    autocast = _autocast(train_config)
 
     with MemoryTrace() as memtrace:
         if train_config.batching_strategy != "dynamic":

@@ -637,6 +637,19 @@ class OptimizationConfig(FairseqDataclass):
         },
     )
     debug_param_names: bool = False
+    # 梯度跟踪实验参数
+    track_gradient_stats: bool = field(
+        default=False,
+        metadata={"help": "track gradient statistics for training stability analysis"},
+    )
+    gradient_track_layer: int = field(
+        default=11,
+        metadata={"help": "which transformer layer to track gradients for"},
+    )
+    gradient_log_dir: str = field(
+        default="/tmp/gradient_logs",
+        metadata={"help": "directory to save gradient statistics"},
+    )
 
 
 @dataclass

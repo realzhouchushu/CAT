@@ -17,6 +17,7 @@ from itertools import chain
 from typing import Any, Dict, List
 
 import torch
+import torch.nn.functional as F
 from omegaconf import OmegaConf
 
 from fairseq import checkpoint_utils, models, optim, utils
@@ -31,6 +32,89 @@ from fairseq.optim import lr_scheduler
 from fairseq.utils import safe_hasattr
 
 logger = logging.getLogger(__name__)
+
+
+class GradientStatsTracker:
+    """轻量级梯度统计跟踪器 - 只跟踪指定 transformer 层的梯度"""
+
+    def __init__(self, model, layer_idx=11, log_dir="/tmp/gradient_logs"):
+        self.model = model
+        self.layer_idx = layer_idx
+        self.log_dir = log_dir
+        self.prev_grad = None
+        self.step = 0
+        self.grad_norms = []
+        self.cos_sims = []
+        self.losses = []
+        os.makedirs(log_dir, exist_ok=True)
+
+    def get_grad_vector(self):
+        """获取指定 transformer 层的梯度向量 (flattened)"""
+        grads = []
+        layer_idx = self.layer_idx
+
+        # 尝试不同的参数名前缀（适配 DDP 包装）
+        # 根据实际日志，参数名可能是 module.module.blocks.X 或 _forward_module.module.blocks.X
+        possible_prefixes = [
+            f"module.module.blocks.{layer_idx}",
+            f"_forward_module.module.blocks.{layer_idx}",
+            f"module._forward_module.blocks.{layer_idx}",
+            f"_forward_module.blocks.{layer_idx}",
+            f"module.blocks.{layer_idx}",
+            f"blocks.{layer_idx}",
+        ]
+
+        for name, param in self.model.named_parameters():
+            # 只跟踪 transformer block 的梯度
+            if param.grad is None:
+                continue
+            # 检查是否匹配任何一个前缀
+            for prefix in possible_prefixes:
+                if prefix in name:
+                    # 转换为 float32 避免 fp16 溢出
+                    grad = param.grad.detach().cpu().float()
+                    grads.append(grad.view(-1))
+                    break
+
+        if len(grads) == 0:
+            return None
+        return torch.cat(grads)
+
+    def update(self, loss):
+        """更新梯度统计"""
+        grad = self.get_grad_vector()
+        if grad is None:
+            return
+
+        # 计算梯度范数
+        norm = grad.norm().item()
+        self.grad_norms.append(norm)
+
+        # 计算连续梯度余弦相似度
+        if self.prev_grad is not None:
+            cos_sim = F.cosine_similarity(
+                grad.unsqueeze(0), self.prev_grad.unsqueeze(0)
+            ).item()
+            self.cos_sims.append(cos_sim)
+
+        self.prev_grad = grad.clone()
+        self.losses.append(loss)
+        self.step += 1
+
+        # 每 10 步保存一次
+        if self.step % 10 == 0:
+            self.save()
+
+    def save(self):
+        """保存统计信息"""
+        data = {
+            "step": self.step,
+            "grad_norms": self.grad_norms,
+            "cos_sims": self.cos_sims,
+            "losses": self.losses,
+        }
+        path = os.path.join(self.log_dir, f"grad_stats_step{self.step}.pt")
+        torch.save(data, path)
 
 
 class Trainer(object):
@@ -171,6 +255,20 @@ class Trainer(object):
         self._start_time = time.time()
         self._previous_training_time = 0
         self._cumulative_training_time = None
+
+        # 初始化梯度跟踪器 (仅在实验模式)
+        self.grad_tracker = None
+        # 从 optimization config 中读取梯度跟踪参数
+        track_grads = getattr(cfg.optimization, "track_gradient_stats", False) if hasattr(cfg, "optimization") else False
+        if track_grads:
+            layer_idx = getattr(cfg.optimization, "gradient_track_layer", 11) if hasattr(cfg, "optimization") else 11
+            log_dir = getattr(cfg.optimization, "gradient_log_dir", "/tmp/gradient_logs") if hasattr(cfg, "optimization") else "/tmp/gradient_logs"
+            self.grad_tracker = GradientStatsTracker(
+                model,
+                layer_idx=layer_idx,
+                log_dir=log_dir,
+            )
+            logger.info(f"Initialized gradient tracker for layer {layer_idx}, logging to {log_dir}")
 
     def reinitialize(self):
         """Reinitialize the Trainer, typically after model params change."""
@@ -1123,6 +1221,13 @@ class Trainer(object):
                 round=4,
                 weight=0,
             )
+
+        # 记录梯度统计
+        if self.grad_tracker is not None:
+            with torch.no_grad():
+                # 从 logging_output 中获取 loss
+                total_loss = sum(log.get("loss", 0) for log in logging_outputs) if logging_outputs else 0
+                self.grad_tracker.update(total_loss)
 
         metrics.log_stop_time("train_wall")
         return logging_output

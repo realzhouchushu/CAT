@@ -1,0 +1,55 @@
+official:
+  manifest: merged_data_v9_flat.jsonl
+  warm_start_step: 28000
+  caption_pretrain_checkpoint_update: 94000
+  precision: float16
+baseline:
+  manifest: merged_data_v8.jsonl
+  warm_start_step: 28000
+  caption_pretrain_checkpoint_update: 94000
+  precision: float16
+rr:
+  manifest: merged_data_v8.jsonl
+  warm_start_step: 27000
+  caption_pretrain_checkpoint_update: 94000
+  precision: float16
+mr:
+  manifest: merged_data_v9_flat.jsonl
+  warm_start_step: 28000
+  caption_pretrain_checkpoint_update: 94000
+  precision: float16
+cat:
+  manifest: merged_data_v9_flat.jsonl
+  warm_start_step: 27000
+  caption_pretrain_checkpoint_update: 94000
+  precision: float16
+cat12l:
+  manifest: merged_data_v9_flat.jsonl
+  warm_start_step: 28000
+  caption_pretrain_checkpoint_update: 94000
+  precision: float16
+ast:
+  manifest: merged_data_v9_flat.jsonl
+  warm_start_step: 26000
+  caption_pretrain_checkpoint_update: 94000
+  precision: float16
+audiomae:
+  manifest: merged_data_v9_flat.jsonl
+  warm_start_step: 28000
+  caption_pretrain_checkpoint_update: 94000
+  precision: float16
+laion_clap:
+  manifest: merged_data_v9_flat.jsonl
+  warm_start_step: 32000
+  caption_pretrain_checkpoint_update: 94000
+  precision: float16
+beats:
+  manifest: merged_data_v9_flat.jsonl
+  warm_start_step: 42000
+  caption_pretrain_checkpoint_update: 94000
+  precision: float16
+m2d:
+  manifest: merged_data_v9_flat.jsonl
+  warm_start_step: 84000
+  caption_pretrain_checkpoint_update: 94000
+  precision: bfloat16

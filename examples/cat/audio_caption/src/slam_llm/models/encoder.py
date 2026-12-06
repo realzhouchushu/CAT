@@ -46,7 +46,6 @@ class PatchEmbed_new(nn.Module):
 class ASTEncoder:
     @classmethod
     def load(cls, model_config):
-        os.environ['TORCH_HOME'] = '~/hubs/models/torchhome'
         from .ast.src.models import ASTModel
         ast_mdl = ASTModel(label_dim=527, fstride=10, tstride=10, input_fdim=128,
                                   input_tdim=1024, imagenet_pretrain=False,
@@ -165,18 +164,36 @@ class BEATsEncoder:
 class UserDirModule:
     user_dir: str
     
-class EATEncoder:
-    
+class EATEncoder(nn.Module):
+    """nn.Module wrapper around the fairseq checkpoint model.
+
+    Call sites (slam_model*.py) use ``encoder.model.extract_features(...)``,
+    so the raw fairseq model must live under ``self.model``; submodule
+    registration also keeps ``freeze_encoder`` / ``.eval()`` working.
+    """
+
+    def __init__(self, model):
+        super().__init__()
+        self.model = model
+
     @classmethod
     def load(cls, model_config):
         import fairseq
         model_path = UserDirModule(model_config.encoder_fairseq_dir)
         fairseq.utils.import_user_module(model_path)
-        EATEncoder, cfg, task = fairseq.checkpoint_utils.load_model_ensemble_and_task([model_config.encoder_path])
-        EATEncoder = EATEncoder[0]
+        models, cfg, task = fairseq.checkpoint_utils.load_model_ensemble_and_task([model_config.encoder_path])
+        model = models[0]
+        # Audio classification checkpoints wrap the pretrained feature encoder.
+        model = getattr(model, "model", model)
+        # The EMA teacher is a fairseq-pretraining artefact. Keeping it makes
+        # nn.Module.load_state_dict(strict=False) crash inside the model's own
+        # _load_from_state_dict, which asserts an "encoder.model._ema" key that
+        # AAC checkpoints (LoRA + projector only) do not contain. The teacher
+        # path (features_only=False) is never used here, so drop it.
+        if getattr(model, "ema", None) is not None:
+            model.ema = None
+        return cls(model)
 
-        return EATEncoder
-    
     def extract_features(self, source, padding_mask):
         return self.model.extract_features(source, padding_mask = padding_mask, mask=False, remove_extra_tokens = False)['x']
 
@@ -296,3 +313,85 @@ class Emotion2vecEncoder:
         model = model[0]
 
         return model
+
+class LaionClapEncoder(nn.Module):
+    """LAION CLAP audio encoder (HTSAT-base, non-fusion), frame-level features.
+
+    Wraps laion_clap.CLAP_Module and returns the fine_grained_embedding
+    [B, 1024, 1024] of the audio branch. Input is raw 16 kHz waveform of
+    variable length; it is resampled to 48 kHz and repeat-padded/truncated to
+    480000 samples (10 s), matching laion_clap's own preprocessing.
+    """
+
+    @classmethod
+    def load(cls, model_config):
+        import sys
+        clap_dir = os.environ.get('AAC_LAION_CLAP_SRC')
+        if clap_dir and clap_dir not in sys.path:
+            sys.path.insert(0, clap_dir)
+        import laion_clap
+        model = laion_clap.CLAP_Module(enable_fusion=False, amodel='HTSAT-base', device='cpu')
+        model.load_ckpt(model_config.encoder_path, verbose=False)
+        return cls(model)
+
+    def __init__(self, model):
+        super().__init__()
+        self.model = model
+
+    def extract_features(self, audio, padding_mask=None):
+        import torchaudio
+        # The whole preprocessing must run under autocast(enabled=False): under
+        # the training loop's fp16 autocast, resample() would return a HalfTensor
+        # while the CLAP weights are float32.
+        with torch.cuda.amp.autocast(enabled=False):
+            # audio: [B, T] raw waveform at 16 kHz
+            audio = audio.float()
+            audio = torchaudio.functional.resample(audio, 16000, 48000)
+            T = audio.shape[1]
+            if T < 480000:
+                audio = F.pad(audio, (0, 480000 - T))
+            elif T > 480000:
+                audio = audio[:, :480000]
+            device = next(self.model.model.parameters()).device
+            audio = audio.to(device)
+            outs = self.model.model.audio_branch({'waveform': audio}, device=device)
+        return outs['fine_grained_embedding']  # [B, 1024, 1024]
+
+class M2DEncoder(nn.Module):
+    """M2D-CLAP 2025 (nttcslab) audio encoder, frame-level features.
+
+    Wraps examples.portable_m2d.PortableM2D. Input is raw 16 kHz waveform of
+    variable length; it is padded/truncated to 160000 samples (10 s).
+    Output [B, 62, 3840].
+    """
+
+    @classmethod
+    def load(cls, model_config):
+        import sys
+        m2d_dir = os.environ.get("AAC_M2D_DIR")
+        if not m2d_dir:
+            raise ValueError("Set AAC_M2D_DIR to the M2D source checkout")
+        for directory in (m2d_dir, os.path.join(m2d_dir, "examples")):
+            if directory not in sys.path:
+                sys.path.insert(0, directory)
+        import portable_m2d
+        model = portable_m2d.PortableM2D(model_config.encoder_path)
+        return cls(model)
+
+    def __init__(self, model):
+        super().__init__()
+        self.model = model
+
+    def extract_features(self, audio, padding_mask=None):
+        # audio: [B, T] raw waveform at 16 kHz
+        with torch.cuda.amp.autocast(enabled=False):
+            audio = audio.float()
+            T = audio.shape[1]
+            if T < 160000:
+                audio = F.pad(audio, (0, 160000 - T))
+            elif T > 160000:
+                audio = audio[:, :160000]
+            device = next(self.model.parameters()).device
+            audio = audio.to(device)
+            outs = self.model(audio)
+        return outs  # [B, 62, 3840]

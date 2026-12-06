@@ -4,12 +4,22 @@
 # LICENSE file in the root directory of this source tree.
 
 import math
+import os
 from typing import Dict, List, Optional, Tuple
 
 import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 from torch.nn import Parameter
+
+# Opt-in memory-efficient attention for long sequences (e.g. the single-resolution
+# r=4 pretraining baseline, 8192 tokens). The default code path materializes the
+# full T x T attention matrix in fp16 and an fp32 softmax copy, which needs ~78 GB
+# per layer at 12 sequences x 8192 tokens. Export EAT_USE_SDPA=1 to route the
+# unmasked self-attention case through torch.nn.functional.scaled_dot_product_attention
+# (flash / memory-efficient kernels). Mathematically equivalent; only used when the
+# job explicitly opts in.
+_USE_SDPA = os.environ.get("EAT_USE_SDPA", "0") == "1"
 
 try:
     from xformers.components.attention import build_attention
@@ -690,6 +700,25 @@ class MultiheadAttention(FairseqIncrementalDecoder):
             k, v, key_padding_mask, attn_mask = self._append_zero_attn(
                 k=k, v=v, key_padding_mask=key_padding_mask, attn_mask=attn_mask
             )
+
+        if (
+            _USE_SDPA
+            and not need_weights
+            and not before_softmax
+            and not self.onnx_trace
+            and attn_mask is None
+            and key_padding_mask is None
+            and not (self.encoder_decoder_attention and bsz != kv_bsz)
+        ):
+            attn = F.scaled_dot_product_attention(
+                q,
+                k,
+                v,
+                dropout_p=self.dropout_module.p if self.training else 0.0,
+            )
+            attn = attn.transpose(0, 1).contiguous().view(tgt_len, bsz, self.embed_dim)
+            attn = self.out_proj(attn)
+            return attn, None
 
         if self.encoder_decoder_attention and bsz != kv_bsz:
             attn_weights = torch.einsum(

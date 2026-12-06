@@ -34,6 +34,10 @@ class PredictionMode(Enum):
     MEAN_POOLING = auto()
     CLS_TOKEN = auto()
     LIN_SOFTMAX = auto()
+    # NOTE: (chushu) [2026.10.30]: R1 Major 4 baseline. Concatenate the
+    # mean-pooled CAT patch features with the precomputed 512-d CLAP embedding
+    # (no CLS readout, no alignment) before the classification head.
+    CONCAT = auto()
     # NOTE: (chushu) [2025.08.29]: tmp useless
     CLAP_TYPE1 = auto()
     CLAP_TYPE2 = auto()
@@ -41,6 +45,10 @@ class PredictionMode(Enum):
     CLAP_TYPE4 = auto()
     CLAP_TYPE5 = auto()
     CLAP_TYPE6 = auto()
+    # NOTE: (chushu) [2026.11.23]: concat readout with the CLS token on the CAT
+    # side (instead of mean-pooled patch tokens) ++ the frozen 512-d CLAP
+    # embedding. Appended last so the existing enum values do not shift.
+    CONCAT_CLS = auto()
 
 # we follow the work of data2vec 2.0 on image modality and Audio-MAE in EAT 
 @dataclass
@@ -83,6 +91,15 @@ class MaeImageClassificationConfig(FairseqDataclass):
 
     use_fc_norm: bool = True
     prediction_mode: PredictionMode = PredictionMode.CLS_TOKEN
+
+    # R1 Major 4 follow-up (2026-11-02). Both default off, so every existing
+    # recipe is bit-for-bit unchanged.
+    # C1 clap_dropout: zero the whole frozen CLAP vector for a random fraction
+    #   of training samples, so the concat head cannot fit from CLAP alone.
+    # C2 concat_sep_norm: replace the joint LayerNorm(768+512) with one
+    #   LayerNorm per branch, so the two halves cannot distort each other.
+    clap_dropout: float = 0.0
+    concat_sep_norm: bool = False
 
     no_decay_blocks: bool = True
 
@@ -262,6 +279,8 @@ class MaeImageClassificationModel(BaseFairseqModel):
             model.requires_grad_(False)
 
         self.fc_norm = None
+        self.fc_norm_cat = None
+        self.fc_norm_clap = None
 
         if self.cfg.prediction_mode == PredictionMode.CLAP_TYPE2:
             self.head = nn.Linear(512, cfg.num_classes)
@@ -275,14 +294,31 @@ class MaeImageClassificationModel(BaseFairseqModel):
             self.head = nn.Linear(527, cfg.num_classes)
             if self.cfg.use_fc_norm:
                 self.fc_norm = nn.LayerNorm(527, eps=1e-6)
+        elif self.cfg.prediction_mode in (
+            PredictionMode.CONCAT,
+            PredictionMode.CONCAT_CLS,
+        ):
+            # 768-d CAT features (mean-pooled patch tokens, or the CLS token
+            # for CONCAT_CLS) + 512-d CLAP audio embedding
+            self.head = nn.Linear(pretrained_args.model.embed_dim + 512, cfg.num_classes)
+            if self.cfg.use_fc_norm:
+                if self.cfg.concat_sep_norm:
+                    # C2: normalize each branch on its own; the head still sees
+                    # the same 1280-d concatenation.
+                    self.fc_norm_cat = nn.LayerNorm(pretrained_args.model.embed_dim, eps=1e-6)
+                    self.fc_norm_clap = nn.LayerNorm(512, eps=1e-6)
+                else:
+                    self.fc_norm = nn.LayerNorm(pretrained_args.model.embed_dim + 512, eps=1e-6)
         else:
             self.head = nn.Linear(pretrained_args.model.embed_dim, cfg.num_classes)
             if self.cfg.use_fc_norm:
                 self.fc_norm = nn.LayerNorm(pretrained_args.model.embed_dim, eps=1e-6)
         
         if self.cfg.use_fc_norm:
-            nn.init.constant_(self.fc_norm.bias, 0)
-            nn.init.constant_(self.fc_norm.weight, 1.0)
+            for _norm in (self.fc_norm, self.fc_norm_cat, self.fc_norm_clap):
+                if _norm is not None:
+                    nn.init.constant_(_norm.bias, 0)
+                    nn.init.constant_(_norm.weight, 1.0)
         # if self.cfg.use_fc_norm:
         #     self.fc_norm = nn.LayerNorm(pretrained_args.model.embed_dim, eps=1e-6)
         #     nn.init.constant_(self.fc_norm.bias, 0)
@@ -327,8 +363,10 @@ class MaeImageClassificationModel(BaseFairseqModel):
                 if len(p.shape) == 1 or pn.endswith(".bias"):
                     p.optim_overrides = {"optimizer": {"weight_decay_scale": 0}}
 
-        if self.fc_norm is not None:
-            for pn, p in self.fc_norm.named_parameters():
+        for _norm in (self.fc_norm, self.fc_norm_cat, self.fc_norm_clap):
+            if _norm is None:
+                continue
+            for pn, p in _norm.named_parameters():
                 if len(p.shape) == 1 or pn.endswith(".bias"):
                     p.optim_overrides = {"optimizer": {"weight_decay_scale": 0}}
 
@@ -407,9 +445,18 @@ class MaeImageClassificationModel(BaseFairseqModel):
         if clap_emb is not None and imgs is None: # linear mode
             x = clap_emb
         else:
-            if self.training and self.mixup_fn is not None and labels is not None: 
+            if self.training and self.mixup_fn is not None and labels is not None:
                 imgs, labels = self.mixup_fn(imgs, labels)
-                
+                if (
+                    clap_emb is not None
+                    and self.cfg.prediction_mode
+                    in (PredictionMode.CONCAT, PredictionMode.CONCAT_CLS)
+                ):
+                    # The AS/SPC SFT runs use mixup=0.8: mix the frozen CLAP
+                    # embedding with the same lambda/pairing as the spectrogram
+                    # so the concatenated readout sees consistent inputs.
+                    clap_emb = self.mixup_fn.mix_aux(clap_emb)
+
             if self.training and self.specaug:
                 imgs = self.spectrogram_augment(imgs)
 
@@ -424,6 +471,38 @@ class MaeImageClassificationModel(BaseFairseqModel):
                 x = x.mean(dim=1)
             elif self.cfg.prediction_mode == PredictionMode.CLS_TOKEN:
                 x = x[:, 0]
+            elif self.cfg.prediction_mode in (
+                PredictionMode.CONCAT,
+                PredictionMode.CONCAT_CLS,
+            ):
+                # R1 Major 4: direct concatenation of CLAP and CAT representations.
+                # CONCAT: model_forward removed extra tokens, so the mean pools
+                # patch tokens only. CONCAT_CLS: model_forward keeps the CLS
+                # token, which becomes the CAT side of the concatenation. The
+                # CLAP side is the frozen precomputed embedding in net_input.
+                assert clap_emb is not None, (
+                    "CONCAT prediction mode requires CLAP embeddings: set "
+                    "task.load_clap_emb=true and use a json manifest with clap_path"
+                )
+                # C1: modality dropout on the frozen CLAP branch (train only).
+                if self.training and self.cfg.clap_dropout > 0.0:
+                    _keep = (
+                        torch.rand(clap_emb.size(0), 1, device=clap_emb.device)
+                        >= self.cfg.clap_dropout
+                    ).to(clap_emb.dtype)
+                    clap_emb = clap_emb * _keep
+                if self.cfg.prediction_mode == PredictionMode.CONCAT_CLS:
+                    _cat_feat = x[:, 0]
+                else:
+                    _cat_feat = x.mean(dim=1)
+                if self.fc_norm_cat is not None:
+                    # C2: per-branch LayerNorm (fc_norm stays None in this mode)
+                    x = torch.cat(
+                        [self.fc_norm_cat(_cat_feat), self.fc_norm_clap(clap_emb)],
+                        dim=-1,
+                    )
+                else:
+                    x = torch.cat([_cat_feat, clap_emb], dim=-1)
             elif self.cfg.prediction_mode == PredictionMode.LIN_SOFTMAX:
                 dtype = x.dtype
                 x = F.logsigmoid(x.float())
@@ -507,7 +586,8 @@ class MaeImageClassificationModel(BaseFairseqModel):
                 mode="IMAGE",
                 mask=False,
                 remove_extra_tokens=(
-                    self.cfg.prediction_mode != PredictionMode.CLS_TOKEN
+                    self.cfg.prediction_mode
+                    not in (PredictionMode.CLS_TOKEN, PredictionMode.CONCAT_CLS)
                 ),
             )
             if self.cfg.linear_layer == 0:
@@ -520,13 +600,17 @@ class MaeImageClassificationModel(BaseFairseqModel):
                     "layer_results": model_outputs.get("layer_results", None),
                     "extractor_layer_results": model_outputs.get("extractor_layer_results", None),
                     "mask_extractor_layer_results": model_outputs.get("mask_extractor_layer_results", None),
+                    "patch_embed_output": model_outputs.get("patch_embed_output", None),
                 }
                 return x, hidden_states
         else:
             x = self.model(imgs, predictions_only=True)
             if (
                 "no_cls" not in self.model.cfg or not self.model.cfg.no_cls
-            ) and not self.cfg.prediction_mode == PredictionMode.CLS_TOKEN:
+            ) and self.cfg.prediction_mode not in (
+                PredictionMode.CLS_TOKEN,
+                PredictionMode.CONCAT_CLS,
+            ):
                 x = x[:, 1:]
 
             if return_hidden_states:
@@ -534,6 +618,7 @@ class MaeImageClassificationModel(BaseFairseqModel):
                     "layer_results": None,
                     "extractor_layer_results": None,
                     "mask_extractor_layer_results": None,
+                    "patch_embed_output": None,
                 }
                 return x, hidden_states
 

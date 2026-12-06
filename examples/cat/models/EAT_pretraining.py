@@ -150,6 +150,7 @@ class Data2VecMultiConfig(FairseqDataclass):
     clap_loss: float = 0
     clap_loss_type: str = "mse"
     clap_loss_layer: int = 0
+    clap_pooling: str = "cls"  # cls or mean over visible non-CLS tokens
     recon_loss: float = 0
     d2v_loss: float = 1
 
@@ -565,6 +566,7 @@ class Data2VecMultiModel(BaseFairseqModel):
                 "layer_results": layer_results,
                 "extractor_layer_results": extractor_out.get("extractor_layer_results", None),
                 "mask_extractor_layer_results": extractor_out.get("mask_extractor_layer_results", None),
+                "patch_embed_output": extractor_out.get("patch_embed_output", None),
                 "mask": encoder_mask,
             }
 
@@ -737,10 +739,19 @@ class Data2VecMultiModel(BaseFairseqModel):
             )
 
         # clap loss codes
-        if self.cfg.clap_loss_layer == 0:
-            clap_cls_pred = x[:, extra_tokens - 1]
+        clap_tokens = x if self.cfg.clap_loss_layer == 0 else layer_results[self.cfg.clap_loss_layer - 1]
+        if self.cfg.clap_pooling == "cls":
+            assert extra_tokens > 0
+            clap_cls_pred = clap_tokens[:, extra_tokens - 1]
+        elif self.cfg.clap_pooling == "mean":
+            patch_tokens = clap_tokens[:, extra_tokens:]
+            if masked_padding_mask is None:
+                clap_cls_pred = patch_tokens.mean(dim=1)
+            else:
+                valid = ~masked_padding_mask[:, extra_tokens:]
+                clap_cls_pred = (patch_tokens * valid.unsqueeze(-1)).sum(dim=1) / valid.sum(dim=1).clamp_min(1).unsqueeze(-1)
         else:
-            clap_cls_pred = layer_results[self.cfg.clap_loss_layer - 1][:, extra_tokens - 1]
+            raise ValueError(f"Unknown clap_pooling: {self.cfg.clap_pooling}")
         # logger.info(f"cls_pred: {cls_pred.shape}, clap_cls_pred: {clap_cls_pred.shape}")
         if self.cfg.proj_type and self.cfg.clap_loss > 0:
             if self.cfg.proj_type % 2 == 1:

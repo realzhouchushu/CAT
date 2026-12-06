@@ -215,31 +215,40 @@ class ModalitySpecificEncoder(nn.Module):
         # print(f"local encoder {type(self.local_encoder)}")
         extractor_layer_results = None
         mask_extractor_layer_results = None
+        patch_embed_output = None
+        masked_feature = None
         if self.local_grad_mult > 0:
             if self.local_grad_mult == 1.0:
                 if not self.add_conv:
+                    # Save 4D patch_embed output before flatten for visualization
+                    # local_encoder is PatchEmbed_new, call proj directly to get (B, D, H, W)
+                    patch_embed_output = self.local_encoder.proj(features)
                     x = self.local_encoder(features)
                 else:
-                    x, _, extractor_layer_results, mask_extractor_layer_results = self.local_encoder(features, precomputed_mask=mask)
+                    x, masked_feature, extractor_layer_results, mask_extractor_layer_results = self.local_encoder(features, precomputed_mask=mask)
             else:
                 if not self.add_conv:
+                    patch_embed_output = self.local_encoder.proj(features)
                     x = GradMultiply.apply(
                         self.local_encoder(features), self.local_grad_mult
                     )
                 else:
                     local_out = self.local_encoder(features, precomputed_mask=mask)
                     x = GradMultiply.apply(local_out[0], self.local_grad_mult)
+                    masked_feature = local_out[1]
                     extractor_layer_results = local_out[2]
                     mask_extractor_layer_results = local_out[3]
         else:
             with torch.no_grad():
                 if not self.add_conv:
+                    # Save 4D patch_embed output before flatten for visualization
+                    patch_embed_output = self.local_encoder.proj(features)
                     x = self.local_encoder(features)
                 else:
-                    x, _, extractor_layer_results, mask_extractor_layer_results = self.local_encoder(features, precomputed_mask=mask)
+                    x, masked_feature, extractor_layer_results, mask_extractor_layer_results = self.local_encoder(features, precomputed_mask=mask)
         if not self.add_conv:
             x = self.project_features(x)
-        return (x, None) if not self.add_conv else (x, extractor_layer_results, mask_extractor_layer_results)
+        return (x, None, patch_embed_output) if not self.add_conv else (x, extractor_layer_results, mask_extractor_layer_results, masked_feature)
 
     def contextualized_features(
         self,
@@ -253,6 +262,7 @@ class ModalitySpecificEncoder(nn.Module):
         precomputed_mask=None,
         extractor_layer_results=None,
         mask_extractor_layer_results=None,
+        patch_embed_output=None,
     ):
 
         if padding_mask is not None:
@@ -305,7 +315,7 @@ class ModalitySpecificEncoder(nn.Module):
                     if padding_mask is not None:
                         padding_mask = padding_mask.repeat_interleave(clone_batch, 0)
                 x, mask_info = self.compute_mask(
-                    masked_feature,
+                    masked_feature if masked_feature is not None else x,
                     padding_mask, # None
                     mask_seed=mask_seeds, # None
                     apply=self.relative_positional_encoder is not None or not remove_masked,
@@ -385,6 +395,7 @@ class ModalitySpecificEncoder(nn.Module):
             "encoder_mask": mask_info,
             "extractor_layer_results": extractor_layer_results,
             "mask_extractor_layer_results": mask_extractor_layer_results,
+            "patch_embed_output": patch_embed_output,
         }
     
     def local_encoder_method(self, features, precomputed_mask): # feature [bs, 1, T(1024), F(128)] precomputed_mask [B*cloneB, T]
@@ -453,14 +464,16 @@ class ModalitySpecificEncoder(nn.Module):
     ):
         local_out = self.local_features(features, precomputed_mask)
         if not self.add_conv:
-            x, _ = local_out
+            x, _, patch_embed_output = local_out
             extractor_layer_results = None
             mask_extractor_layer_results = None
+            masked_feature = None
         else:
-            x, extractor_layer_results, mask_extractor_layer_results = local_out
+            x, extractor_layer_results, mask_extractor_layer_results, masked_feature = local_out
+            patch_embed_output = None
         return self.contextualized_features(
             x,
-            None,  # masked_feature
+            masked_feature,  # CNN features of the masked input (EAT masked local encoder)
             padding_mask,
             mask,
             remove_masked,
@@ -469,6 +482,7 @@ class ModalitySpecificEncoder(nn.Module):
             precomputed_mask,
             extractor_layer_results,
             mask_extractor_layer_results,
+            patch_embed_output,
         )
 
     def reset_parameters(self):

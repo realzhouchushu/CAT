@@ -107,6 +107,12 @@ def setup_encoder(train_config, model_config, **kwargs):
         if encoder_name == "emotion2vec":
             from slam_llm.models.encoder import Emotion2vecEncoder
             encoder = Emotion2vecEncoder.load(model_config)
+        if encoder_name == "laion_clap":
+            from slam_llm.models.encoder import LaionClapEncoder
+            encoder = LaionClapEncoder.load(model_config)
+        if encoder_name == "m2d":
+            from slam_llm.models.encoder import M2DEncoder
+            encoder = M2DEncoder.load(model_config)
 
         if "llama" in encoder_name.lower():
             from slam_llm.models.encoder import HfTextEncoder
@@ -326,7 +332,9 @@ class slam_model(nn.Module):
             if self.model_config.encoder_name == "whisper":
                 encoder_outs = self.encoder.extract_variable_length_features(audio_mel.permute(0, 2, 1)) # bs*seq*dim
             if self.model_config.encoder_name == "beats":
-                encoder_outs, audio_mel_post_mask = self.encoder.extract_features(audio_mel, audio_mel_mask) # bs*seq*dim
+                # BEATs uses padding_mask with True = padding; audio_mel_mask is 1 = real frame.
+                beats_padding_mask = None if audio_mel_mask is None else (audio_mel_mask == 0)
+                encoder_outs, audio_mel_post_mask = self.encoder.extract_features(audio_mel, beats_padding_mask) # bs*seq*dim
             if self.model_config.encoder_name == "eat":
                 encoder_outs = self.encoder.model.extract_features(audio_mel.unsqueeze(dim=1), padding_mask = None, mask=False, remove_extra_tokens = False)['x']
             if self.model_config.encoder_name == "clap": 

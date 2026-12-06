@@ -148,6 +148,19 @@ class MaeImageClassificationTask(MaeImagePretrainingTask):
         return stats
     
     
+    def begin_valid_epoch(self, epoch, model):
+        super().begin_valid_epoch(epoch, model)
+        # fairseq keeps the named "valid" metrics aggregator alive for the whole
+        # process and never resets it between validations (only metrics.reset()
+        # at startup clears it). ConcatTensorMeter appends every batch with
+        # torch.cat, so _predictions/_targets logged by reduce_metrics() would
+        # grow for the entire run (10+ GB after ~130 validations), get saved
+        # into every checkpoint and eventually OOM the container. Cap them at a
+        # single validation; the mAP is computed from the temporary aggregator
+        # created by validate(), not from this one.
+        for key in ("_predictions", "_targets"):
+            metrics.reset_meter("valid", key)
+
     def valid_step(self, sample, model, criterion):
         loss, sample_size, logging_output = super().valid_step(sample, model, criterion)
         return loss, sample_size, logging_output
